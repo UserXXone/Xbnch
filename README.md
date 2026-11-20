@@ -6,7 +6,7 @@ two questions with a single binary and low overhead:
 
 - `xbnch syscalls`: which system calls does a program make, how often, and
   how long do they take? (like `strace -c`, without slowing the target down
-  as much). *Work in progress.*
+  as much). Works. Overhead numbers are still to be measured.
 - `xbnch why`: why is this system slow? *Planned.*
 
 Status: early development, nothing is released yet.

@@ -171,6 +171,12 @@ check_eq "--hist unknown message" "$(head -1 "$tmp/err")" "xbnch: unknown syscal
 "$XBNCH" syscalls --top 3 -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
 check_eq "--top 3 prints 3 rows" "$(($(wc -l < "$tmp/out") - 1))" "3"
 
+# --- -a does not count xbnch itself --------------------------------------------
+# xbnch polls with a 10 ms sleep, which would be ~100 sleeps per second.
+"$XBNCH" syscalls -a -d 1 > "$tmp/out" 2> "$tmp/err"
+sleeps=$(awk '$1 == "nanosleep" || $1 == "clock_nanosleep" { s += $2 } END { print s + 0 }' "$tmp/out")
+if [ "$sleeps" -lt 20 ]; then pass "-a excludes xbnch itself ($sleeps sleeps)"; else fail "-a excludes xbnch itself" "$sleeps sleep calls, xbnch counted its own"; fi
+
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"
 	exit 1

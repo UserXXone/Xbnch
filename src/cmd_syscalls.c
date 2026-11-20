@@ -555,6 +555,7 @@ int cmd_syscalls(int argc, char **argv)
 	skel->rodata->follow = o.mode == MODE_CMD || o.follow;
 	skel->rodata->trace_all = o.mode == MODE_ALL;
 	skel->rodata->targ_tgid = o.pid;
+	skel->rodata->self_tgid = getpid();
 	skel->rodata->per_thread = o.per_thread;
 	if (!o.per_thread)
 		bpf_map__set_max_entries(skel->maps.tstats, 1);

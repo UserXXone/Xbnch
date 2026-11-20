@@ -14,7 +14,8 @@
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 const volatile __u32 targ_tgid;		/* trace this process only */
-const volatile bool trace_all;		/* trace every process */
+const volatile bool trace_all;		/* trace every process... */
+const volatile __u32 self_tgid;		/* ...except this one (xbnch itself) */
 const volatile bool follow;		/* trace the processes in "tracked" */
 const volatile bool per_thread;		/* aggregate per (tid, syscall) */
 
@@ -54,7 +55,7 @@ struct {
 static __always_inline bool is_traced(__u32 tgid)
 {
 	if (trace_all)
-		return true;
+		return tgid != self_tgid;
 	if (follow)
 		return bpf_map_lookup_elem(&tracked, &tgid) != NULL;
 	return tgid == targ_tgid;
