@@ -3,10 +3,12 @@
  * Deterministic syscall workload used by the integration tests:
  *   10000 x getppid, 3 x close(-1) (fails), 5 x nanosleep(10 ms),
  *   then 2000 short-lived threads (each exits without returning from exit).
+ * With --loop it instead calls getppid() in batches forever (1 ms apart).
  */
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -20,11 +22,19 @@ static void *thread_fn(void *arg)
 	pthread_exit(NULL);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	struct timespec ts = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
 	pthread_t th[THREAD_BATCH];
 	int i, b;
+
+	if (argc > 1 && !strcmp(argv[1], "--loop")) {
+		for (;;) {
+			for (i = 0; i < 1000; i++)
+				syscall(SYS_getppid);
+			usleep(1000);
+		}
+	}
 
 	for (i = 0; i < 10000; i++)
 		syscall(SYS_getppid);

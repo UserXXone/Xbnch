@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 /*
- * xbnch syscalls: per-syscall counts and latency of a command.
+ * xbnch syscalls: per-syscall counts and latency of a command, a process
+ * or the whole system.
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,22 +24,75 @@
 #include "syscalls.skel.h"
 
 #define OPT_DEBUG_MAPS	1000
+#define POLL_MS		10
+
+enum mode {
+	MODE_NONE,
+	MODE_CMD,	/* -- COMMAND */
+	MODE_PID,	/* -p PID */
+	MODE_ALL,	/* -a */
+};
 
 struct opts {
+	enum mode mode;
+	bool follow;		/* -f: also trace the children of -p PID */
 	bool debug_maps;
-	char **cmd;		/* command to run, NULL-terminated */
+	pid_t pid;
+	double duration;	/* 0: until the target exits or Ctrl+C */
+	double interval;	/* 0: a single report at the end */
+	char **cmd;		/* NULL-terminated */
 };
+
+static volatile sig_atomic_t stop_sig;
+
+static void on_signal(int sig)
+{
+	stop_sig = sig;
+}
 
 static void usage(FILE *f)
 {
 	fprintf(f,
-		"Usage: xbnch syscalls [OPTIONS] -- COMMAND [ARGS...]\n"
+		"Usage: xbnch syscalls [OPTIONS] -p PID\n"
+		"       xbnch syscalls [OPTIONS] -a\n"
+		"       xbnch syscalls [OPTIONS] -- COMMAND [ARGS...]\n"
 		"\n"
-		"Run COMMAND and report, per syscall, the number of calls, errors\n"
-		"and latency. The table goes to stdout, progress to stderr.\n"
+		"Report, per syscall, the number of calls, errors and latency.\n"
+		"The table goes to stdout, progress messages to stderr.\n"
 		"\n"
 		"Options:\n"
-		"  -h, --help   show this help\n");
+		"  -p PID       trace one process (all its threads)\n"
+		"  -f           with -p: also trace the children it creates\n"
+		"  -a           trace the whole system\n"
+		"  -d SECONDS   stop after SECONDS (with -p or -a)\n"
+		"  -i SECONDS   print and reset the table every SECONDS\n"
+		"  -h, --help   show this help\n"
+		"\n"
+		"With a COMMAND, children are always traced. Tracing ends when the\n"
+		"target exits, the duration is over, or on Ctrl+C.\n");
+}
+
+static int parse_seconds(const char *s, double *out)
+{
+	char *end;
+	double v = strtod(s, &end);
+
+	if (*s == '\0' || *end != '\0' || v <= 0) {
+		xb_err("invalid number of seconds: '%s'", s);
+		return XB_EXIT_USAGE;
+	}
+	*out = v;
+	return XB_EXIT_OK;
+}
+
+static int set_mode(struct opts *o, enum mode m)
+{
+	if (o->mode != MODE_NONE) {
+		xb_err("-p, -a and -- COMMAND are mutually exclusive");
+		return XB_EXIT_USAGE;
+	}
+	o->mode = m;
+	return XB_EXIT_OK;
 }
 
 static int parse_args(int argc, char **argv, struct opts *o)
@@ -47,14 +102,39 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
 		{ NULL, 0, NULL, 0 },
 	};
-	int c;
+	char *end;
+	long pid;
+	int c, rc;
 
 	optind = 1;
-	while ((c = getopt_long(argc, argv, "+h", longopts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+hp:fad:i:", longopts, NULL)) != -1) {
+		rc = XB_EXIT_OK;
 		switch (c) {
 		case 'h':
 			usage(stdout);
 			exit(XB_EXIT_OK);
+		case 'p':
+			pid = strtol(optarg, &end, 10);
+			if (*optarg == '\0' || *end != '\0' || pid <= 0 ||
+			    pid > INT_MAX) {
+				xb_err("invalid pid: '%s'", optarg);
+				return XB_EXIT_USAGE;
+			}
+			o->pid = pid;
+			rc = set_mode(o, MODE_PID);
+			break;
+		case 'a':
+			rc = set_mode(o, MODE_ALL);
+			break;
+		case 'f':
+			o->follow = true;
+			break;
+		case 'd':
+			rc = parse_seconds(optarg, &o->duration);
+			break;
+		case 'i':
+			rc = parse_seconds(optarg, &o->interval);
+			break;
 		case OPT_DEBUG_MAPS:
 			o->debug_maps = true;
 			break;
@@ -62,13 +142,31 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			usage(stderr);
 			return XB_EXIT_USAGE;
 		}
+		if (rc)
+			return rc;
 	}
 
-	if (optind >= argc) {
-		xb_err("no command given; use: xbnch syscalls -- COMMAND");
+	if (optind < argc) {
+		if (o->mode != MODE_NONE) {
+			xb_err("unexpected argument '%s'", argv[optind]);
+			return XB_EXIT_USAGE;
+		}
+		o->mode = MODE_CMD;
+		o->cmd = &argv[optind];
+	}
+
+	if (o->mode == MODE_NONE) {
+		xb_err("nothing to trace; use -p PID, -a or -- COMMAND");
 		return XB_EXIT_USAGE;
 	}
-	o->cmd = &argv[optind];
+	if (o->follow && o->mode != MODE_PID) {
+		xb_err("-f can only be used with -p");
+		return XB_EXIT_USAGE;
+	}
+	if (o->duration && o->mode == MODE_CMD) {
+		xb_err("-d cannot be used with a command; it ends when the command does");
+		return XB_EXIT_USAGE;
+	}
 	return XB_EXIT_OK;
 }
 
@@ -78,6 +176,42 @@ static int libbpf_print(enum libbpf_print_level level, const char *fmt,
 	if (level != LIBBPF_WARN)
 		return 0;
 	return vfprintf(stderr, fmt, args);
+}
+
+static double now_sec(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static void sleep_ms(int ms)
+{
+	struct timespec ts = { 0, ms * 1000L * 1000L };
+
+	nanosleep(&ts, NULL);
+}
+
+/* True if @pid exists and is not a zombie. */
+static bool pid_alive(pid_t pid)
+{
+	char path[64], buf[512];
+	bool alive = false;
+	FILE *f;
+	char *p;
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+	f = fopen(path, "r");
+	if (!f)
+		return false;
+	if (fgets(buf, sizeof(buf), f)) {
+		p = strrchr(buf, ')');
+		if (p && p[1] == ' ')
+			alive = p[2] != 'Z' && p[2] != 'X';
+	}
+	fclose(f);
+	return alive;
 }
 
 /*
@@ -155,6 +289,31 @@ static pid_t spawn(const char *path, char **cmd, int *go_fd, int *err_fd)
 	return pid;
 }
 
+/*
+ * After Ctrl+C the terminal has normally signalled the command too. Give it
+ * a moment, then ask it to stop, then force it, and reap it.
+ */
+static void stop_child(pid_t pid)
+{
+	double t = now_sec(), dt;
+	bool termed = false;
+	pid_t r;
+
+	for (;;) {
+		r = waitpid(pid, NULL, WNOHANG);
+		if (r == pid || (r < 0 && errno != EINTR))
+			return;
+		dt = now_sec() - t;
+		if (dt > 3)
+			kill(pid, SIGKILL);
+		else if (dt > 0.2 && !termed) {
+			kill(pid, SIGTERM);
+			termed = true;
+		}
+		sleep_ms(POLL_MS);
+	}
+}
+
 static int count_keys(int fd)
 {
 	__u32 cur, next;
@@ -200,25 +359,64 @@ static int collect(struct syscalls_bpf *skel, struct xb_sc_row *rows,
 	return 0;
 }
 
-static double now_sec(void)
+/* Zero all statistics (events between the read and the reset are lost). */
+static void reset_stats(struct syscalls_bpf *skel)
 {
-	struct timespec ts;
+	int ncpu = libbpf_num_possible_cpus();
+	int fd = bpf_map__fd(skel->maps.stats);
+	struct xb_sc_stat *zero;
+	__u32 nr;
 
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec + ts.tv_nsec / 1e9;
+	if (ncpu <= 0)
+		return;
+	zero = calloc(ncpu, sizeof(*zero));
+	if (!zero)
+		return;
+	for (nr = 0; nr < XB_MAX_SYSCALLS; nr++)
+		bpf_map_update_elem(fd, &nr, zero, BPF_ANY);
+	free(zero);
+}
+
+/* Print one table. Tables are separated by a blank line. */
+static int report(struct syscalls_bpf *skel, bool reset, int *nreports)
+{
+	struct xb_sc_row rows[XB_MAX_SYSCALLS];
+	size_t nrows;
+
+	if (collect(skel, rows, &nrows)) {
+		xb_err("cannot read results: %s", strerror(errno));
+		return -1;
+	}
+	if (reset)
+		reset_stats(skel);
+	xb_sc_sort(rows, nrows);
+
+	if ((*nreports)++)
+		putchar('\n');
+	xb_sc_print(stdout, rows, nrows, 0, 0);
+	fflush(stdout);
+	return 0;
+}
+
+static void install_handlers(void)
+{
+	struct sigaction sa = { .sa_handler = on_signal };
+
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
 }
 
 int cmd_syscalls(int argc, char **argv)
 {
-	struct xb_sc_row rows[XB_MAX_SYSCALLS];
 	struct opts o = { 0 };
 	struct syscalls_bpf *skel;
 	char path[PATH_MAX];
 	int go_fd = -1, err_fd = -1;
-	int status = 0, e = 0, rc, err;
-	size_t nrows = 0;
-	double t0, t1;
-	pid_t pid;
+	int e = 0, rc, err, nreports = 0, status = 0;
+	bool child_done = false, just_reported;
+	double t0, t1, next_report;
+	pid_t pid = 0;
 	__u8 one = 1;
 	__u32 tgid;
 	ssize_t n;
@@ -230,19 +428,26 @@ int cmd_syscalls(int argc, char **argv)
 	if (rc)
 		return rc;
 
-	if (resolve_cmd(o.cmd[0], path, sizeof(path))) {
+	if (o.mode == MODE_CMD && resolve_cmd(o.cmd[0], path, sizeof(path))) {
 		xb_err("cannot run '%s': %s", o.cmd[0], strerror(errno));
 		return 127;
 	}
+	if (o.mode == MODE_PID && !pid_alive(o.pid)) {
+		xb_err("no such process: %d", o.pid);
+		return XB_EXIT_USAGE;
+	}
 
 	libbpf_set_print(libbpf_print);
+	install_handlers();
 
 	skel = syscalls_bpf__open();
 	if (!skel) {
 		xb_err("cannot open BPF object: %s", strerror(errno));
 		return XB_EXIT_ENV;
 	}
-	skel->rodata->follow = true;
+	skel->rodata->follow = o.mode == MODE_CMD || o.follow;
+	skel->rodata->trace_all = o.mode == MODE_ALL;
+	skel->rodata->targ_tgid = o.pid;
 	bpf_map__set_max_entries(skel->maps.tstats, 1);
 
 	err = syscalls_bpf__load(skel);
@@ -252,58 +457,99 @@ int cmd_syscalls(int argc, char **argv)
 		goto out;
 	}
 
-	pid = spawn(path, o.cmd, &go_fd, &err_fd);
-	if (pid < 0) {
-		rc = XB_EXIT_ENV;
-		goto out;
+	if (o.mode == MODE_CMD) {
+		pid = spawn(path, o.cmd, &go_fd, &err_fd);
+		if (pid < 0) {
+			rc = XB_EXIT_ENV;
+			goto out;
+		}
+		o.pid = pid;
 	}
 
-	tgid = pid;
-	err = bpf_map_update_elem(bpf_map__fd(skel->maps.tracked), &tgid, &one,
-				  BPF_ANY);
+	err = 0;
+	if (o.mode == MODE_CMD || o.follow) {
+		tgid = o.pid;
+		err = bpf_map_update_elem(bpf_map__fd(skel->maps.tracked),
+					  &tgid, &one, BPF_ANY);
+	}
 	if (!err)
 		err = syscalls_bpf__attach(skel);
 	if (err) {
 		xb_err("cannot attach BPF programs: %s", strerror(-err));
-		kill(pid, SIGKILL);
-		waitpid(pid, NULL, 0);
+		if (pid) {
+			kill(pid, SIGKILL);
+			waitpid(pid, NULL, 0);
+		}
 		rc = XB_EXIT_ENV;
 		goto out;
 	}
 
 	t0 = now_sec();
-	if (write(go_fd, "x", 1) != 1)
-		xb_err("cannot start command: %s", strerror(errno));
-	close(go_fd);
+	next_report = t0 + o.interval;
 
-	n = read(err_fd, &e, sizeof(e));
-	close(err_fd);
-	if (n == (ssize_t)sizeof(e)) {
-		waitpid(pid, NULL, 0);
-		xb_err("cannot run '%s': %s", o.cmd[0], strerror(e));
-		rc = 127;
-		goto out;
+	if (o.mode == MODE_CMD) {
+		if (write(go_fd, "x", 1) != 1)
+			xb_err("cannot start command: %s", strerror(errno));
+		close(go_fd);
+
+		n = read(err_fd, &e, sizeof(e));
+		close(err_fd);
+		if (n == (ssize_t)sizeof(e)) {
+			waitpid(pid, NULL, 0);
+			xb_err("cannot run '%s': %s", o.cmd[0], strerror(e));
+			rc = 127;
+			goto out;
+		}
+	} else {
+		fprintf(stderr, "Tracing %s ... Hit Ctrl-C to end.\n",
+			o.mode == MODE_ALL ? "all processes" : "the process");
 	}
 
-	waitpid(pid, &status, 0);
+	just_reported = false;
+	while (!stop_sig) {
+		double now;
+
+		just_reported = false;
+		if (o.mode == MODE_CMD) {
+			pid_t r = waitpid(pid, &status, WNOHANG);
+
+			if (r == pid || (r < 0 && errno != EINTR)) {
+				child_done = true;
+				break;
+			}
+		} else if (!pid_alive(o.pid) && o.mode == MODE_PID) {
+			break;
+		}
+
+		now = now_sec();
+		if (o.interval && now >= next_report) {
+			if (report(skel, true, &nreports)) {
+				rc = XB_EXIT_ENV;
+				goto out;
+			}
+			next_report += o.interval;
+			just_reported = true;
+		}
+		if (o.duration && now - t0 >= o.duration)
+			break;
+		sleep_ms(POLL_MS);
+	}
 	t1 = now_sec();
 
-	if (collect(skel, rows, &nrows)) {
-		xb_err("cannot read results: %s", strerror(errno));
+	fprintf(stderr, "Traced %s for %.1f s.\n",
+		o.mode == MODE_CMD ? o.cmd[0] :
+		o.mode == MODE_PID ? "the process" : "all processes",
+		t1 - t0);
+	if (child_done && WIFEXITED(status) && WEXITSTATUS(status))
+		fprintf(stderr, "Command exited with status %d\n",
+			WEXITSTATUS(status));
+	else if (child_done && WIFSIGNALED(status))
+		fprintf(stderr, "Command killed by signal %d\n",
+			WTERMSIG(status));
+	if (!just_reported && report(skel, false, &nreports)) {
 		rc = XB_EXIT_ENV;
 		goto out;
 	}
-	xb_sc_sort(rows, nrows);
-
-	fprintf(stderr, "Traced '%s' (pid %d) for %.1f s.\n", o.cmd[0], pid,
-		t1 - t0);
-	if (WIFEXITED(status) && WEXITSTATUS(status))
-		fprintf(stderr, "Command exited with status %d\n",
-			WEXITSTATUS(status));
-	else if (WIFSIGNALED(status))
-		fprintf(stderr, "Command killed by signal %d\n",
-			WTERMSIG(status));
-	xb_sc_print(stdout, rows, nrows, 0, 0);
 
 	if (o.debug_maps) {
 		fprintf(stderr, "start entries: %d\n",
@@ -311,7 +557,10 @@ int cmd_syscalls(int argc, char **argv)
 		fprintf(stderr, "tracked entries: %d\n",
 			count_keys(bpf_map__fd(skel->maps.tracked)));
 	}
-	rc = XB_EXIT_OK;
+
+	if (o.mode == MODE_CMD && !child_done)
+		stop_child(pid);
+	rc = stop_sig ? 128 + stop_sig : XB_EXIT_OK;
 out:
 	syscalls_bpf__destroy(skel);
 	return rc;

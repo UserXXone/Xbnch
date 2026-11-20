@@ -66,6 +66,91 @@ else
 	fail "unprivileged message" "stderr: $(cat "$tmp/err")"
 fi
 
+# wait_for FILE PATTERN SECONDS: wait until PATTERN shows up in FILE
+wait_for() {
+	local i
+	for i in $(seq $(($3 * 10))); do
+		grep -q "$2" "$1" 2>/dev/null && return 0
+		sleep 0.1
+	done
+	return 1
+}
+
+# --- -p PID ----------------------------------------------------------------
+"$WORKLOAD" --loop & wpid=$!
+"$XBNCH" syscalls -p $wpid -d 2 > "$tmp/out" 2> "$tmp/err"
+check_eq "-p exit status" "$?" "0"
+n=$(col getppid 2)
+if [ "${n:-0}" -gt 0 ]; then pass "-p counts getppid ($n)"; else fail "-p counts getppid" "got '$n'"; fi
+kill $wpid; wait $wpid 2>/dev/null
+
+"$XBNCH" syscalls -p 4194303 -d 1 > "$tmp/out" 2> "$tmp/err"
+check_eq "-p missing pid exit status" "$?" "1"
+check_eq "-p missing pid message" "$(head -1 "$tmp/err")" "xbnch: no such process: 4194303"
+
+# --- usage errors ----------------------------------------------------------
+"$XBNCH" syscalls -p 1 -a > /dev/null 2> "$tmp/err"
+check_eq "-p with -a exit status" "$?" "1"
+"$XBNCH" syscalls -f -- true > /dev/null 2> "$tmp/err"
+check_eq "-f without -p exit status" "$?" "1"
+"$XBNCH" syscalls > /dev/null 2> "$tmp/err"
+check_eq "no target exit status" "$?" "1"
+
+# --- -a and -i/-d -----------------------------------------------------------
+"$XBNCH" syscalls -a -d 1 > "$tmp/out" 2> "$tmp/err"
+check_eq "-a exit status" "$?" "0"
+if [ "$(wc -l < "$tmp/out")" -gt 1 ]; then pass "-a prints rows"; else fail "-a prints rows" "no rows"; fi
+
+"$XBNCH" syscalls -a -i 1 -d 3 > "$tmp/out" 2> "$tmp/err"
+check_eq "-i 1 -d 3 prints 3 tables" "$(grep -c '^SYSCALL' "$tmp/out")" "3"
+
+# --- target exits during the trace -----------------------------------------
+sleep 2 & spid=$!
+start=$(date +%s)
+"$XBNCH" syscalls -p $spid -d 20 > "$tmp/out" 2> "$tmp/err"
+check_eq "target exit: exit status" "$?" "0"
+elapsed=$(($(date +%s) - start))
+if [ "$elapsed" -lt 5 ]; then pass "target exit stops the trace (${elapsed} s)"; else fail "target exit stops the trace" "took ${elapsed} s"; fi
+grep -q '^SYSCALL' "$tmp/out" && pass "target exit still prints results" || fail "target exit still prints results" "no table"
+
+# --- Ctrl+C -----------------------------------------------------------------
+set -m
+"$XBNCH" syscalls -- sleep 31 > "$tmp/out" 2> "$tmp/err" &
+xpid=$!
+set +m
+cpid=""
+for i in $(seq 50); do
+	cpid=$(pgrep -P "$xpid" -x sleep | head -1)
+	[ -n "$cpid" ] && break
+	sleep 0.1
+done
+if [ -z "$cpid" ]; then
+	fail "Ctrl+C setup" "traced command did not start"
+	kill "$xpid" 2> /dev/null
+else
+	kill -INT -- -"$xpid"
+fi
+wait "$xpid"
+check_eq "Ctrl+C exit status" "$?" "130"
+grep -q '^SYSCALL' "$tmp/out" && pass "Ctrl+C prints results" || fail "Ctrl+C prints results" "no table"
+if [ -n "$cpid" ] && kill -0 "$cpid" 2> /dev/null; then
+	fail "Ctrl+C leaves no command behind" "pid $cpid still running"
+	kill -KILL "$cpid"
+else
+	pass "Ctrl+C leaves no command behind"
+fi
+
+# --- -p PID -f follows children ---------------------------------------------
+mkfifo "$tmp/fifo"
+bash -c 'read -r _ < "$1"; "$2"; true' bash "$tmp/fifo" "$WORKLOAD" & spid=$!
+"$XBNCH" syscalls -p $spid -f > "$tmp/out" 2> "$tmp/err" &
+xpid=$!
+wait_for "$tmp/err" "Tracing" 10 || fail "-f tracing started" "no start message"
+echo go > "$tmp/fifo"
+wait $xpid
+check_eq "-p -f exit status" "$?" "0"
+check_eq "-p -f follows children (getppid)" "$(col getppid 2)" "10000"
+
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"
 	exit 1
