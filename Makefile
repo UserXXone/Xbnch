@@ -26,11 +26,10 @@ BPF_CFLAGS := -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) \
 	      -I$(OUTPUT) -I$(LIBBPF_INC) -I$(CURDIR)/src
 
 SRCS     := $(wildcard src/*.c) $(wildcard src/lib/*.c)
-OBJS     := $(patsubst src/%.c,$(OUTPUT)/%.o,$(SRCS))
+OBJS     := $(patsubst src/%.c,$(OUTPUT)/%.o,$(SRCS)) $(OUTPUT)/lib/syscall_names_table.o
 LIB_OBJS := $(filter $(OUTPUT)/lib/%,$(OBJS))
 BPF_SRCS := $(wildcard src/bpf/*.bpf.c)
 SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
-GEN_OBJS := $(wildcard $(OUTPUT)/gen/*.o)
 
 TEST_SRCS := $(wildcard tests/unit/test_*.c)
 TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
@@ -64,6 +63,15 @@ $(OUTPUT)/%.bpf.o: src/bpf/%.bpf.c $(VMLINUX_H) $(LIBBPF_OBJ) $(wildcard src/bpf
 
 $(OUTPUT)/%.skel.h: $(OUTPUT)/%.bpf.o
 	$(BPFTOOL) gen skeleton $< > $@
+
+# Syscall name table, generated from the kernel UAPI header.
+$(OUTPUT)/gen/syscall_names_table.c: scripts/gen-syscall-names.sh
+	@mkdir -p $(dir $@)
+	scripts/gen-syscall-names.sh > $@
+
+$(OUTPUT)/lib/syscall_names_table.o: $(OUTPUT)/gen/syscall_names_table.c src/lib/syscall_names.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 # User-space objects. Objects that include a skeleton depend on all skeletons.
 $(OUTPUT)/%.o: src/%.c $(SKELS) $(wildcard src/*.h src/lib/*.h src/bpf/*.h)
