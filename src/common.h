@@ -15,4 +15,13 @@
 /* Print "xbnch: <message>" to stderr. */
 void xb_err(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+/*
+ * Check privileges and kernel BTF. Returns XB_EXIT_OK, or prints the reason
+ * and returns XB_EXIT_ENV.
+ */
+int xb_check_env(void);
+
+/* Subcommands. argv[0] is the subcommand name. */
+int cmd_syscalls(int argc, char **argv);
+
 #endif /* XBNCH_COMMON_H */

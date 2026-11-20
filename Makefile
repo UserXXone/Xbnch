@@ -88,11 +88,17 @@ $(OUTPUT)/tests/%: tests/unit/%.c $(LIB_OBJS) tests/unit/test.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -I$(CURDIR)/tests/unit -o $@ $< $(LIB_OBJS)
 
-test-integration: xbnch
+$(OUTPUT)/tests/sc_workload: tests/integration/sc_workload.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -pthread -o $@ $<
+
+test-integration: xbnch $(OUTPUT)/tests/sc_workload
 	@test -x tests/integration/run.sh || { echo "no integration tests yet"; exit 0; }
 	tests/integration/run.sh
 
 # checkpatch.pl is fetched into build/checkpatch/ on first use.
+# Ignored: PREFER_DEFINED_ATTRIBUTE_MACRO (kernel-internal macros do not exist
+# in user space) and VOLATILE (libbpf requires "const volatile" globals).
 CHECKPATCH_DIR := $(OUTPUT)/checkpatch
 CHECKPATCH_URL := https://raw.githubusercontent.com/torvalds/linux/master/scripts
 check:
@@ -102,7 +108,7 @@ check:
 	done
 	@chmod +x $(CHECKPATCH_DIR)/checkpatch.pl
 	$(CHECKPATCH_DIR)/checkpatch.pl --no-tree --terse --show-types \
-		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO \
+		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO,VOLATILE \
 		-f $$(find src -name '*.c' -o -name '*.h' | sort)
 
 bench: xbnch

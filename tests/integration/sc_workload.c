@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+/*
+ * Deterministic syscall workload used by the integration tests:
+ *   10000 x getppid, 3 x close(-1) (fails), 5 x nanosleep(10 ms),
+ *   then 2000 short-lived threads (each exits without returning from exit).
+ */
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#define THREAD_BATCHES	20
+#define THREAD_BATCH	100
+
+static void *thread_fn(void *arg)
+{
+	(void)arg;
+	pthread_exit(NULL);
+}
+
+int main(void)
+{
+	struct timespec ts = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
+	pthread_t th[THREAD_BATCH];
+	int i, b;
+
+	for (i = 0; i < 10000; i++)
+		syscall(SYS_getppid);
+
+	for (i = 0; i < 3; i++)
+		close(-1);
+
+	for (i = 0; i < 5; i++)
+		syscall(SYS_nanosleep, &ts, NULL);
+
+	for (b = 0; b < THREAD_BATCHES; b++) {
+		for (i = 0; i < THREAD_BATCH; i++)
+			if (pthread_create(&th[i], NULL, thread_fn, NULL))
+				exit(1);
+		for (i = 0; i < THREAD_BATCH; i++)
+			pthread_join(th[i], NULL);
+	}
+	return 0;
+}

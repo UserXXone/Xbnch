@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+/*
+ * Count syscalls and measure their latency, aggregated in the kernel.
+ * No per-event data is sent to user space.
+ */
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
+#include <bpf/bpf_tracing.h>
+
+#include "bpf/syscalls.h"
+#include "lib/hist.h"
+
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
+
+const volatile __u32 targ_tgid;		/* trace this process only */
+const volatile bool trace_all;		/* trace every process */
+const volatile bool follow;		/* trace the processes in "tracked" */
+const volatile bool per_thread;		/* aggregate per (tid, syscall) */
+
+struct start_val {
+	__u64 ts;
+	__u32 nr;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 65536);
+	__type(key, __u32);		/* tid */
+	__type(value, struct start_val);
+} start SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, XB_MAX_SYSCALLS);
+	__type(key, __u32);		/* syscall number */
+	__type(value, struct xb_sc_stat);
+} stats SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 16384);
+	__type(key, __u32);		/* tgid */
+	__type(value, __u8);
+} tracked SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
+	__uint(max_entries, 16384);	/* user space shrinks it if unused */
+	__type(key, struct xb_tid_nr);
+	__type(value, struct xb_sc_stat);
+} tstats SEC(".maps");
+
+static __always_inline bool is_traced(__u32 tgid)
+{
+	if (trace_all)
+		return true;
+	if (follow)
+		return bpf_map_lookup_elem(&tracked, &tgid) != NULL;
+	return tgid == targ_tgid;
+}
+
+static __always_inline void account(struct xb_sc_stat *st, __u64 delta,
+				    bool err)
+{
+	__u32 slot = xb_hist_slot(delta) & (XB_HIST_SLOTS - 1);
+
+	st->count++;
+	if (err)
+		st->errors++;
+	st->total_ns += delta;
+	if (delta > st->max_ns)
+		st->max_ns = delta;
+	st->hist[slot]++;
+}
+
+SEC("tp_btf/sys_enter")
+int BPF_PROG(sys_enter, struct pt_regs *regs, long id)
+{
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tid = (__u32)pid_tgid;
+	struct start_val v;
+
+	if (id < 0 || id >= XB_MAX_SYSCALLS)
+		return 0;
+	if (!is_traced(pid_tgid >> 32))
+		return 0;
+
+	v.ts = bpf_ktime_get_ns();
+	v.nr = id;
+	bpf_map_update_elem(&start, &tid, &v, BPF_ANY);
+	return 0;
+}
+
+SEC("tp_btf/sys_exit")
+int BPF_PROG(sys_exit, struct pt_regs *regs, long ret)
+{
+	__u32 tid = (__u32)bpf_get_current_pid_tgid();
+	struct xb_sc_stat *st;
+	struct start_val *sv;
+	struct xb_tid_nr key;
+	__u64 delta;
+	__u32 nr;
+
+	sv = bpf_map_lookup_elem(&start, &tid);
+	if (!sv)
+		return 0;
+	delta = bpf_ktime_get_ns() - sv->ts;
+	nr = sv->nr;
+	bpf_map_delete_elem(&start, &tid);
+
+	if (nr >= XB_MAX_SYSCALLS)
+		return 0;
+
+	if (per_thread) {
+		struct xb_sc_stat zero = {};
+
+		key.tid = tid;
+		key.nr = nr;
+		st = bpf_map_lookup_elem(&tstats, &key);
+		if (!st) {
+			bpf_map_update_elem(&tstats, &key, &zero, BPF_NOEXIST);
+			st = bpf_map_lookup_elem(&tstats, &key);
+		}
+	} else {
+		st = bpf_map_lookup_elem(&stats, &nr);
+	}
+	if (!st)
+		return 0;
+
+	account(st, delta, ret < 0 && ret >= -4095);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(handle_fork, struct task_struct *parent, struct task_struct *child)
+{
+	__u32 ptgid, ctgid;
+	__u8 one = 1;
+
+	if (!follow)
+		return 0;
+	ptgid = BPF_CORE_READ(parent, tgid);
+	if (!bpf_map_lookup_elem(&tracked, &ptgid))
+		return 0;
+	ctgid = BPF_CORE_READ(child, tgid);
+	bpf_map_update_elem(&tracked, &ctgid, &one, BPF_ANY);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(handle_exit, struct task_struct *p)
+{
+	__u32 tid = BPF_CORE_READ(p, pid);
+	__u32 tgid = BPF_CORE_READ(p, tgid);
+
+	/* A thread that dies inside exit()/exit_group() never reaches sys_exit. */
+	bpf_map_delete_elem(&start, &tid);
+
+	/* Forget the process once its last thread is gone. */
+	if (follow && !BPF_CORE_READ(p, signal, live.counter))
+		bpf_map_delete_elem(&tracked, &tgid);
+	return 0;
+}

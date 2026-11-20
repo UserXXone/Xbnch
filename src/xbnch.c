@@ -26,7 +26,7 @@ static void usage(FILE *f)
 		"       xbnch --version | --help\n"
 		"\n"
 		"Commands:\n"
-		"  syscalls   per-syscall counts and latency (coming soon)\n");
+		"  syscalls   per-syscall counts and latency\n");
 }
 
 int main(int argc, char **argv)
@@ -45,6 +45,9 @@ int main(int argc, char **argv)
 		usage(stdout);
 		return XB_EXIT_OK;
 	}
+
+	if (!strcmp(argv[1], "syscalls"))
+		return cmd_syscalls(argc - 1, argv + 1);
 
 	xb_err("unknown command '%s'", argv[1]);
 	return XB_EXIT_USAGE;

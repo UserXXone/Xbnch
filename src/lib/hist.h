@@ -14,11 +14,34 @@
  */
 static inline __u32 xb_hist_slot(__u64 v)
 {
-	__u32 slot;
+	__u32 slot = 0;
 
-	if (!v)
-		return 0;
-	slot = 64 - __builtin_clzll(v);
+	/* Bit length of v. The BPF backend has no clz instruction. */
+	if (v >> 32) {
+		slot += 32;
+		v >>= 32;
+	}
+	if (v >> 16) {
+		slot += 16;
+		v >>= 16;
+	}
+	if (v >> 8) {
+		slot += 8;
+		v >>= 8;
+	}
+	if (v >> 4) {
+		slot += 4;
+		v >>= 4;
+	}
+	if (v >> 2) {
+		slot += 2;
+		v >>= 2;
+	}
+	if (v >> 1) {
+		slot += 1;
+		v >>= 1;
+	}
+	slot += v;
 	return slot < XB_HIST_SLOTS ? slot : XB_HIST_SLOTS - 1;
 }
 

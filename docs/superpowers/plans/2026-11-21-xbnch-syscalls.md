@@ -176,7 +176,7 @@ bench/overhead.sh                 baseline vs xbnch vs strace -c
 - [ ] **Step 2: Failing integration tests** in `run.sh` (`set -e`, skip with message if not root), parsing the table with `awk`:
   - `getppid` COUNT == 10000.
   - `close` ERRORS == 3.
-  - `clock_nanosleep` (glibc's nanosleep) COUNT == 5 and AVG(us) between 10000 and 20000.
+  - `nanosleep` (raw `SYS_nanosleep`) COUNT == 5 and AVG(us) between 10000 and 20000.
   - After the run, xbnch's `--debug-maps` stderr line `start entries: 0` (see Step 4).
   - `./xbnch syscalls -- /nonexistent` exits 127 with `xbnch: cannot run '/nonexistent': No such file or directory`.
   - Run as `nobody` via `setpriv --reuid=nobody --clear-groups ./xbnch syscalls -- true` → exit 2, stderr contains `requires root`.
@@ -184,7 +184,7 @@ bench/overhead.sh                 baseline vs xbnch vs strace -c
 - [ ] **Step 4: Implement.**
   - BPF filter (first thing in both raw_tp handlers): `trace_all` → pass; `follow` → `tracked` lookup on tgid; else `tgid == targ_tgid`. Exit handler: look up and delete `start[tid]` (missing → return), `delta = now - ts`, error when `ret < 0 && ret >= -4095`, update `stats[nr]` (bounds-check `nr < XB_MAX_SYSCALLS`) or `tstats` when `per_thread`.
   - `-- COMMAND` flow: create pipe → `fork()` → child blocks reading the pipe, then `execvp` (on failure writes errno to a second CLOEXEC pipe and `_exit(127)`) → parent opens skeleton with `targ_tgid = child`, `follow = true`, loads, inserts child into `tracked`, attaches, closes the pipe write end → `waitpid` → read and print. Exit code: 127 on exec failure, else 0 (the child's exit status is printed as `Command exited with status N`).
-  - Map read: for each nr sum per-CPU values with `xb_sc_merge`, build rows, `xb_sc_sort`, `xb_sc_print`. Header line: `Tracing '<cmd>' (pid <n>) ... done in <s> s.`
+  - Map read: for each nr sum per-CPU values with `xb_sc_merge`, build rows, `xb_sc_sort`, `xb_sc_print`. Progress line `Traced '<cmd>' (pid <n>) for <s> s.` goes to stderr so stdout is only the table. The command path is resolved before the fork, so PATH search does not appear as failed `execve` calls.
   - Hidden flag `--debug-maps` prints `start entries: <n>` to stderr at the end (used by the test).
 - [ ] **Step 5:** `sudo make test-integration` → PASS; `make test` still PASS. Commit: `syscalls: trace a command with per-syscall counts and latency`.
 
@@ -216,7 +216,7 @@ bench/overhead.sh                 baseline vs xbnch vs strace -c
 **Files:**
 - Modify: `src/cmd_syscalls.c`, `tests/integration/run.sh`
 
-- [ ] **Step 1: Failing tests:** `-t -- sc_workload` → output has a `TID` column and at least one row with `getppid`; `--hist clock_nanosleep -- sc_workload` → output contains `distribution` and a row `8388608 -> 16777215` with count 5 (10 ms sits in that slot); `--hist nope` → exit 1, `xbnch: unknown syscall 'nope'`.
+- [ ] **Step 1: Failing tests:** `-t -- sc_workload` → output has a `TID` column and at least one row with `getppid`; `--hist nanosleep -- sc_workload` → output contains `distribution` and a row `8388608 -> 16777215` with count 5 (10 ms sits in that slot); `--hist nope` → exit 1, `xbnch: unknown syscall 'nope'`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement: `per_thread` reads `tstats` via `bpf_map_get_next_key`; `--hist` prints `xb_hist_print` for that nr after the table. Map-full: if `tstats` reaches max entries print `warning: per-thread table full, some threads not shown`. **Step 4:** PASS. Commit: `syscalls: add per-thread breakdown and latency histograms`.
 
 ### Task 8: Run the traced command as the invoking user
