@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#
+# xbnch build system. Same shape as tools/bpf/bpftool and libbpf-tools:
+#   make                  build ./xbnch
+#   make test             unit tests (no root needed)
+#   make test-integration BPF integration tests (root needed)
+#   make check            checkpatch.pl on src/
+#   make clean
+
+CC      ?= cc
+CLANG   ?= clang
+BPFTOOL ?= bpftool
+ARCH    := x86
+
+OUTPUT  := $(CURDIR)/build
+LIBBPF_SRC := $(CURDIR)/libbpf/src
+LIBBPF_OBJ := $(OUTPUT)/libbpf/libbpf.a
+LIBBPF_INC := $(OUTPUT)/libbpf/usr/include
+VMLINUX_H  ?= $(OUTPUT)/vmlinux.h
+
+CFLAGS  ?= -g -O2
+CFLAGS  += -Wall -Wextra -std=gnu11 -I$(CURDIR)/src -I$(OUTPUT) -I$(LIBBPF_INC)
+LDLIBS  := $(LIBBPF_OBJ) -lelf -lz
+
+BPF_CFLAGS := -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) \
+	      -I$(OUTPUT) -I$(LIBBPF_INC) -I$(CURDIR)/src
+
+SRCS     := $(wildcard src/*.c) $(wildcard src/lib/*.c)
+OBJS     := $(patsubst src/%.c,$(OUTPUT)/%.o,$(SRCS))
+LIB_OBJS := $(filter $(OUTPUT)/lib/%,$(OBJS))
+BPF_SRCS := $(wildcard src/bpf/*.bpf.c)
+SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
+GEN_OBJS := $(wildcard $(OUTPUT)/gen/*.o)
+
+TEST_SRCS := $(wildcard tests/unit/test_*.c)
+TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
+
+.PHONY: all test test-integration check bench clean
+.SECONDARY:
+
+all: xbnch
+
+xbnch: $(OBJS) $(LIBBPF_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDLIBS)
+
+# libbpf, built static from the submodule.
+$(LIBBPF_OBJ): $(wildcard $(LIBBPF_SRC)/*.[ch])
+	@mkdir -p $(OUTPUT)/libbpf
+	$(MAKE) -C $(LIBBPF_SRC) BUILD_STATIC_ONLY=1 OBJDIR=$(OUTPUT)/libbpf \
+		DESTDIR=$(OUTPUT)/libbpf prefix=/usr INCLUDEDIR=/include \
+		$(OUTPUT)/libbpf/libbpf.a install_headers
+	@# install_headers places headers under $(OUTPUT)/libbpf/usr/include/bpf
+	@test -f $(LIBBPF_OBJ)
+
+# BTF dump of the running kernel (override with VMLINUX_H=path).
+$(OUTPUT)/vmlinux.h:
+	@mkdir -p $(OUTPUT)
+	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
+
+# BPF object -> skeleton.
+$(OUTPUT)/%.bpf.o: src/bpf/%.bpf.c $(VMLINUX_H) $(LIBBPF_OBJ) $(wildcard src/bpf/*.h src/lib/*.h)
+	@mkdir -p $(OUTPUT)
+	$(CLANG) $(BPF_CFLAGS) -c $< -o $@
+
+$(OUTPUT)/%.skel.h: $(OUTPUT)/%.bpf.o
+	$(BPFTOOL) gen skeleton $< > $@
+
+# User-space objects. Objects that include a skeleton depend on all skeletons.
+$(OUTPUT)/%.o: src/%.c $(SKELS) $(wildcard src/*.h src/lib/*.h src/bpf/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Unit tests: each tests/unit/test_*.c is a standalone program linked against
+# the objects in src/lib/.
+test: $(TEST_BINS)
+	@set -e; for t in $(TEST_BINS); do echo "RUN $$t"; $$t; done; \
+	echo "unit tests: OK ($(words $(TEST_BINS)) programs)"
+
+$(OUTPUT)/tests/%: tests/unit/%.c $(LIB_OBJS) tests/unit/test.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -I$(CURDIR)/tests/unit -o $@ $< $(LIB_OBJS)
+
+test-integration: xbnch
+	@test -x tests/integration/run.sh || { echo "no integration tests yet"; exit 0; }
+	tests/integration/run.sh
+
+# checkpatch.pl is fetched into build/checkpatch/ on first use.
+CHECKPATCH_DIR := $(OUTPUT)/checkpatch
+CHECKPATCH_URL := https://raw.githubusercontent.com/torvalds/linux/master/scripts
+check:
+	@mkdir -p $(CHECKPATCH_DIR)
+	@for f in checkpatch.pl spelling.txt const_structs.checkpatch; do \
+		test -s $(CHECKPATCH_DIR)/$$f || curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors $(CHECKPATCH_URL)/$$f -o $(CHECKPATCH_DIR)/$$f; \
+	done
+	@chmod +x $(CHECKPATCH_DIR)/checkpatch.pl
+	$(CHECKPATCH_DIR)/checkpatch.pl --no-tree --terse --show-types \
+		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO \
+		-f $$(find src -name '*.c' -o -name '*.h' | sort)
+
+bench: xbnch
+	@test -x bench/overhead.sh || { echo "no benchmark yet"; exit 0; }
+	bench/overhead.sh
+
+clean:
+	rm -rf $(OUTPUT) xbnch
