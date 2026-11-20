@@ -46,7 +46,7 @@ struct {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
-	__uint(max_entries, 16384);	/* user space shrinks it if unused */
+	__uint(max_entries, XB_MAX_THREAD_ENTRIES); /* user space shrinks it if unused */
 	__type(key, struct xb_tid_nr);
 	__type(value, struct xb_sc_stat);
 } tstats SEC(".maps");

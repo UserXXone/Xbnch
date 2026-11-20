@@ -9,6 +9,7 @@
 
 #define XB_HIST_SLOTS	32
 #define XB_MAX_SYSCALLS	512
+#define XB_MAX_THREAD_ENTRIES	16384	/* per-thread table size */
 
 /* Per-syscall statistics, one instance per syscall number (and per CPU). */
 struct xb_sc_stat {

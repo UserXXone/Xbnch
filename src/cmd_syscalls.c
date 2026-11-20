@@ -20,10 +20,14 @@
 
 #include "common.h"
 #include "bpf/syscalls.h"
+#include "lib/hist.h"
 #include "lib/sctable.h"
+#include "lib/syscall_names.h"
 #include "syscalls.skel.h"
 
 #define OPT_DEBUG_MAPS	1000
+#define OPT_TOP		1001
+#define OPT_HIST	1002
 #define POLL_MS		10
 
 enum mode {
@@ -37,6 +41,9 @@ struct opts {
 	enum mode mode;
 	bool follow;		/* -f: also trace the children of -p PID */
 	bool debug_maps;
+	bool per_thread;	/* -t */
+	int top;		/* --top N, 0: all rows */
+	int hist_nr;		/* --hist SYSCALL, -1: none */
 	pid_t pid;
 	double duration;	/* 0: until the target exits or Ctrl+C */
 	double interval;	/* 0: a single report at the end */
@@ -66,6 +73,9 @@ static void usage(FILE *f)
 		"  -a           trace the whole system\n"
 		"  -d SECONDS   stop after SECONDS (with -p or -a)\n"
 		"  -i SECONDS   print and reset the table every SECONDS\n"
+		"  -t           break the results down per thread\n"
+		"  --top N      show only the N syscalls with the most total time\n"
+		"  --hist NAME  also print the latency histogram of syscall NAME\n"
 		"  -h, --help   show this help\n"
 		"\n"
 		"With a COMMAND, children are always traced. Tracing ends when the\n"
@@ -99,15 +109,17 @@ static int parse_args(int argc, char **argv, struct opts *o)
 {
 	static const struct option longopts[] = {
 		{ "help", no_argument, NULL, 'h' },
+		{ "top", required_argument, NULL, OPT_TOP },
+		{ "hist", required_argument, NULL, OPT_HIST },
 		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
 		{ NULL, 0, NULL, 0 },
 	};
 	char *end;
-	long pid;
+	long pid, top;
 	int c, rc;
 
 	optind = 1;
-	while ((c = getopt_long(argc, argv, "+hp:fad:i:", longopts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+hp:fad:i:t", longopts, NULL)) != -1) {
 		rc = XB_EXIT_OK;
 		switch (c) {
 		case 'h':
@@ -134,6 +146,25 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case 'i':
 			rc = parse_seconds(optarg, &o->interval);
+			break;
+		case 't':
+			o->per_thread = true;
+			break;
+		case OPT_TOP:
+			top = strtol(optarg, &end, 10);
+			if (*optarg == '\0' || *end != '\0' || top <= 0 ||
+			    top > INT_MAX) {
+				xb_err("invalid number of rows: '%s'", optarg);
+				return XB_EXIT_USAGE;
+			}
+			o->top = top;
+			break;
+		case OPT_HIST:
+			o->hist_nr = xb_syscall_nr(optarg);
+			if (o->hist_nr < 0) {
+				xb_err("unknown syscall '%s'", optarg);
+				return XB_EXIT_USAGE;
+			}
 			break;
 		case OPT_DEBUG_MAPS:
 			o->debug_maps = true;
@@ -329,8 +360,8 @@ static int count_keys(int fd)
 }
 
 /* Sum the per-CPU values of every syscall into rows[]. */
-static int collect(struct syscalls_bpf *skel, struct xb_sc_row *rows,
-		   size_t *nrows)
+static int collect_stats(struct syscalls_bpf *skel, struct xb_sc_row *rows,
+			 size_t *nrows)
 {
 	int ncpu = libbpf_num_possible_cpus();
 	int fd = bpf_map__fd(skel->maps.stats);
@@ -359,6 +390,40 @@ static int collect(struct syscalls_bpf *skel, struct xb_sc_row *rows,
 	return 0;
 }
 
+/* Same for the per-thread table: one row per (tid, syscall). */
+static int collect_threads(struct syscalls_bpf *skel, struct xb_sc_row *rows,
+			   size_t *nrows)
+{
+	int ncpu = libbpf_num_possible_cpus();
+	int fd = bpf_map__fd(skel->maps.tstats);
+	struct xb_tid_nr key, next;
+	struct xb_sc_stat *vals;
+	int cpu, rc;
+
+	if (ncpu <= 0)
+		return -1;
+	vals = calloc(ncpu, sizeof(*vals));
+	if (!vals)
+		return -1;
+
+	*nrows = 0;
+	rc = bpf_map_get_next_key(fd, NULL, &next);
+	while (!rc && *nrows < XB_MAX_THREAD_ENTRIES) {
+		struct xb_sc_row row = { .tid = next.tid, .nr = next.nr };
+
+		key = next;
+		if (!bpf_map_lookup_elem(fd, &key, vals)) {
+			for (cpu = 0; cpu < ncpu; cpu++)
+				xb_sc_merge(&row.st, &vals[cpu]);
+			if (row.st.count)
+				rows[(*nrows)++] = row;
+		}
+		rc = bpf_map_get_next_key(fd, &key, &next);
+	}
+	free(vals);
+	return 0;
+}
+
 /* Zero all statistics (events between the read and the reset are lost). */
 static void reset_stats(struct syscalls_bpf *skel)
 {
@@ -377,24 +442,66 @@ static void reset_stats(struct syscalls_bpf *skel)
 	free(zero);
 }
 
-/* Print one table. Tables are separated by a blank line. */
-static int report(struct syscalls_bpf *skel, bool reset, int *nreports)
+/* Remove the rows we just printed from the per-thread table. */
+static void reset_threads(struct syscalls_bpf *skel,
+			  const struct xb_sc_row *rows, size_t nrows)
 {
-	struct xb_sc_row rows[XB_MAX_SYSCALLS];
-	size_t nrows;
+	int fd = bpf_map__fd(skel->maps.tstats);
+	struct xb_tid_nr key;
+	size_t i;
 
-	if (collect(skel, rows, &nrows)) {
+	for (i = 0; i < nrows; i++) {
+		key.tid = rows[i].tid;
+		key.nr = rows[i].nr;
+		bpf_map_delete_elem(fd, &key);
+	}
+}
+
+/* Print one table (and histogram). Reports are separated by a blank line. */
+static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
+		  int *nreports)
+{
+	size_t cap = o->per_thread ? XB_MAX_THREAD_ENTRIES : XB_MAX_SYSCALLS;
+	struct xb_sc_stat hist = { 0 };
+	struct xb_sc_row *rows;
+	size_t nrows, i;
+	int rc;
+
+	rows = calloc(cap, sizeof(*rows));
+	if (!rows)
+		return -1;
+
+	rc = o->per_thread ? collect_threads(skel, rows, &nrows) :
+			     collect_stats(skel, rows, &nrows);
+	if (rc) {
 		xb_err("cannot read results: %s", strerror(errno));
+		free(rows);
 		return -1;
 	}
-	if (reset)
-		reset_stats(skel);
+	if (o->per_thread && nrows >= XB_MAX_THREAD_ENTRIES)
+		xb_err("warning: per-thread table full, some threads are not shown");
+
+	if (reset) {
+		if (o->per_thread)
+			reset_threads(skel, rows, nrows);
+		else
+			reset_stats(skel);
+	}
 	xb_sc_sort(rows, nrows);
 
 	if ((*nreports)++)
 		putchar('\n');
-	xb_sc_print(stdout, rows, nrows, 0, 0);
+	xb_sc_print(stdout, rows, nrows, o->top, o->per_thread);
+
+	if (o->hist_nr >= 0) {
+		for (i = 0; i < nrows; i++)
+			if ((int)rows[i].nr == o->hist_nr)
+				xb_sc_merge(&hist, &rows[i].st);
+		putchar('\n');
+		xb_hist_print(stdout, hist.hist, XB_HIST_SLOTS, "ns");
+	}
 	fflush(stdout);
+	free(rows);
 	return 0;
 }
 
@@ -409,7 +516,7 @@ static void install_handlers(void)
 
 int cmd_syscalls(int argc, char **argv)
 {
-	struct opts o = { 0 };
+	struct opts o = { .hist_nr = -1 };
 	struct syscalls_bpf *skel;
 	char path[PATH_MAX];
 	int go_fd = -1, err_fd = -1;
@@ -448,7 +555,9 @@ int cmd_syscalls(int argc, char **argv)
 	skel->rodata->follow = o.mode == MODE_CMD || o.follow;
 	skel->rodata->trace_all = o.mode == MODE_ALL;
 	skel->rodata->targ_tgid = o.pid;
-	bpf_map__set_max_entries(skel->maps.tstats, 1);
+	skel->rodata->per_thread = o.per_thread;
+	if (!o.per_thread)
+		bpf_map__set_max_entries(skel->maps.tstats, 1);
 
 	err = syscalls_bpf__load(skel);
 	if (err) {
@@ -523,7 +632,7 @@ int cmd_syscalls(int argc, char **argv)
 
 		now = now_sec();
 		if (o.interval && now >= next_report) {
-			if (report(skel, true, &nreports)) {
+			if (report(skel, &o, true, &nreports)) {
 				rc = XB_EXIT_ENV;
 				goto out;
 			}
@@ -546,7 +655,7 @@ int cmd_syscalls(int argc, char **argv)
 	else if (child_done && WIFSIGNALED(status))
 		fprintf(stderr, "Command killed by signal %d\n",
 			WTERMSIG(status));
-	if (!just_reported && report(skel, false, &nreports)) {
+	if (!just_reported && report(skel, &o, false, &nreports)) {
 		rc = XB_EXIT_ENV;
 		goto out;
 	}

@@ -151,6 +151,26 @@ wait $xpid
 check_eq "-p -f exit status" "$?" "0"
 check_eq "-p -f follows children (getppid)" "$(col getppid 2)" "10000"
 
+# --- -t per-thread, --hist, --top ---------------------------------------------
+"$XBNCH" syscalls -t -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+check_eq "-t exit status" "$?" "0"
+check_eq "-t header has TID column" "$(grep -c '^TID ' "$tmp/out")" "1"
+check_eq "-t getppid total" \
+	"$(awk '$2 == "getppid" { s += $3 } END { print s + 0 }' "$tmp/out")" "10000"
+
+"$XBNCH" syscalls --hist nanosleep -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+check_eq "--hist exit status" "$?" "0"
+check_eq "--hist prints one histogram" "$(grep -c 'distribution' "$tmp/out")" "1"
+check_eq "--hist 10 ms slot count" \
+	"$(awk '/8388608 -> 16777215/ { print $5 }' "$tmp/out")" "5"
+
+"$XBNCH" syscalls --hist nope -- true > /dev/null 2> "$tmp/err"
+check_eq "--hist unknown exit status" "$?" "1"
+check_eq "--hist unknown message" "$(head -1 "$tmp/err")" "xbnch: unknown syscall 'nope'"
+
+"$XBNCH" syscalls --top 3 -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+check_eq "--top 3 prints 3 rows" "$(($(wc -l < "$tmp/out") - 1))" "3"
+
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"
 	exit 1
