@@ -177,6 +177,25 @@ check_eq "--top 3 prints 3 rows" "$(($(wc -l < "$tmp/out") - 1))" "3"
 sleeps=$(awk '$1 == "nanosleep" || $1 == "clock_nanosleep" { s += $2 } END { print s + 0 }' "$tmp/out")
 if [ "$sleeps" -lt 20 ]; then pass "-a excludes xbnch itself ($sleeps sleeps)"; else fail "-a excludes xbnch itself" "$sleeps sleep calls, xbnch counted its own"; fi
 
+# --- the command runs as the invoking user, not as root -------------------------
+SUDO_UID=65534 SUDO_GID=65534 "$XBNCH" syscalls -- id -u > "$tmp/out" 2> "$tmp/err"
+check_eq "SUDO_UID: command runs as that user" "$(head -1 "$tmp/out")" "65534"
+
+"$XBNCH" syscalls -u nobody -- id -u > "$tmp/out" 2> "$tmp/err"
+check_eq "-u nobody: command runs as nobody" "$(head -1 "$tmp/out")" "65534"
+
+"$XBNCH" syscalls -u nosuchuser -- true > /dev/null 2> "$tmp/err"
+check_eq "-u unknown user exit status" "$?" "1"
+check_eq "-u unknown user message" "$(head -1 "$tmp/err")" "xbnch: no such user: nosuchuser"
+
+"$XBNCH" syscalls -u nobody -a -d 1 > /dev/null 2> "$tmp/err"
+check_eq "-u without a command exit status" "$?" "1"
+
+# the privilege drop must not show up in the results
+"$XBNCH" syscalls -u nobody -- true > "$tmp/out" 2> "$tmp/err"
+check_eq "-u: setuid/initgroups not counted" \
+	"$(awk '$1 == "setuid" || $1 == "setgid" || $1 == "setgroups" { n++ } END { print n + 0 }' "$tmp/out")" "0"
+
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"
 	exit 1

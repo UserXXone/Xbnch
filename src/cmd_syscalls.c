@@ -7,13 +7,16 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <grp.h>
 #include <limits.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
@@ -37,8 +40,17 @@ enum mode {
 	MODE_ALL,	/* -a */
 };
 
+/* User the traced command runs as. */
+struct run_as {
+	bool set;
+	uid_t uid;
+	gid_t gid;
+	char name[64];		/* for initgroups(), may be empty */
+};
+
 struct opts {
 	enum mode mode;
+	const char *user;	/* -u USER */
 	bool follow;		/* -f: also trace the children of -p PID */
 	bool debug_maps;
 	bool per_thread;	/* -t */
@@ -74,6 +86,7 @@ static void usage(FILE *f)
 		"  -d SECONDS   stop after SECONDS (with -p or -a)\n"
 		"  -i SECONDS   print and reset the table every SECONDS\n"
 		"  -t           break the results down per thread\n"
+		"  -u USER      run the command as USER (default: the sudo caller)\n"
 		"  --top N      show only the N syscalls with the most total time\n"
 		"  --hist NAME  also print the latency histogram of syscall NAME\n"
 		"  -h, --help   show this help\n"
@@ -119,7 +132,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 	int c, rc;
 
 	optind = 1;
-	while ((c = getopt_long(argc, argv, "+hp:fad:i:t", longopts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+hp:fad:i:tu:", longopts, NULL)) != -1) {
 		rc = XB_EXIT_OK;
 		switch (c) {
 		case 'h':
@@ -149,6 +162,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case 't':
 			o->per_thread = true;
+			break;
+		case 'u':
+			o->user = optarg;
 			break;
 		case OPT_TOP:
 			top = strtol(optarg, &end, 10);
@@ -192,6 +208,10 @@ static int parse_args(int argc, char **argv, struct opts *o)
 	}
 	if (o->follow && o->mode != MODE_PID) {
 		xb_err("-f can only be used with -p");
+		return XB_EXIT_USAGE;
+	}
+	if (o->user && o->mode != MODE_CMD) {
+		xb_err("-u can only be used with a command");
 		return XB_EXIT_USAGE;
 	}
 	if (o->duration && o->mode == MODE_CMD) {
@@ -245,6 +265,64 @@ static bool pid_alive(pid_t pid)
 	return alive;
 }
 
+static void set_run_as(struct run_as *as, uid_t uid, gid_t gid,
+			const char *name)
+{
+	as->set = true;
+	as->uid = uid;
+	as->gid = gid;
+	snprintf(as->name, sizeof(as->name), "%s", name ? name : "");
+}
+
+/*
+ * Decide which user the command runs as: -u USER, else the user who called
+ * sudo (SUDO_UID/SUDO_GID), else root. Returns 0 or a usage error.
+ */
+static int resolve_user(const char *user, struct run_as *as)
+{
+	const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
+	const char *sn = getenv("SUDO_USER");
+	struct passwd *pw;
+	char *e1, *e2;
+	long uid, gid;
+
+	if (user) {
+		pw = getpwnam(user);
+		if (!pw) {
+			xb_err("no such user: %s", user);
+			return XB_EXIT_USAGE;
+		}
+		set_run_as(as, pw->pw_uid, pw->pw_gid, pw->pw_name);
+		return XB_EXIT_OK;
+	}
+
+	if (!su || !sg || !*su || !*sg)
+		return XB_EXIT_OK;
+	uid = strtol(su, &e1, 10);
+	gid = strtol(sg, &e2, 10);
+	if (*e1 || *e2 || uid <= 0 || gid < 0)
+		return XB_EXIT_OK;
+	if (!sn) {
+		pw = getpwuid(uid);
+		sn = pw ? pw->pw_name : NULL;
+	}
+	set_run_as(as, uid, gid, sn);
+	return XB_EXIT_OK;
+}
+
+static int drop_privileges(const struct run_as *as)
+{
+	if (as->name[0]) {
+		if (initgroups(as->name, as->gid))
+			return -1;
+	} else if (setgroups(0, NULL)) {
+		return -1;
+	}
+	if (setgid(as->gid))
+		return -1;
+	return setuid(as->uid);
+}
+
 /*
  * Find the executable for @cmd like execvp() does, but before the fork so
  * the PATH search does not show up as failed execve() calls in the results.
@@ -278,15 +356,20 @@ static int resolve_cmd(const char *cmd, char *path, size_t len)
 }
 
 /*
- * Fork the command. The child waits for a byte on *go_fd before exec so the
- * BPF programs are attached first. If exec fails, errno is sent on *err_fd.
+ * Fork the command. The child first drops privileges (so that does not show
+ * up in the results), tells the parent it is ready, then waits for a byte on
+ * *go_fd before exec so the BPF programs are attached first. If dropping
+ * privileges or exec fails, errno is sent on the error pipe (*err_fd).
  */
-static pid_t spawn(const char *path, char **cmd, int *go_fd, int *err_fd)
+static pid_t spawn(const char *path, char **cmd, const struct run_as *as,
+		   int *go_fd, int *err_fd)
 {
-	int go[2], err[2];
+	int go[2], err[2], ready[2];
 	pid_t pid;
+	char c;
+	int e;
 
-	if (pipe(go) || pipe2(err, O_CLOEXEC)) {
+	if (pipe(go) || pipe2(err, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) {
 		xb_err("pipe: %s", strerror(errno));
 		return -1;
 	}
@@ -298,11 +381,15 @@ static pid_t spawn(const char *path, char **cmd, int *go_fd, int *err_fd)
 	}
 
 	if (!pid) {
-		char c;
-		int e;
-
+		if (as->set && drop_privileges(as)) {
+			e = errno;
+			if (write(err[1], &e, sizeof(e)) < 0)
+				_exit(126);
+			_exit(126);
+		}
+		if (write(ready[1], "r", 1) != 1)
+			_exit(127);
 		close(go[1]);
-		close(err[0]);
 		if (read(go[0], &c, 1) != 1)
 			_exit(127);
 		close(go[0]);
@@ -315,6 +402,19 @@ static pid_t spawn(const char *path, char **cmd, int *go_fd, int *err_fd)
 
 	close(go[0]);
 	close(err[1]);
+	close(ready[1]);
+
+	if (read(ready[0], &c, 1) != 1) {
+		/* The child died before it was ready. */
+		e = EPERM;
+		if (read(err[0], &e, sizeof(e)) != (ssize_t)sizeof(e))
+			e = EPERM;
+		waitpid(pid, NULL, 0);
+		xb_err("cannot switch to user %s: %s", as->name, strerror(e));
+		return -1;
+	}
+	close(ready[0]);
+
 	*go_fd = go[1];
 	*err_fd = err[0];
 	return pid;
@@ -519,6 +619,7 @@ int cmd_syscalls(int argc, char **argv)
 	struct opts o = { .hist_nr = -1 };
 	struct syscalls_bpf *skel;
 	char path[PATH_MAX];
+	struct run_as as = { 0 };
 	int go_fd = -1, err_fd = -1;
 	int e = 0, rc, err, nreports = 0, status = 0;
 	bool child_done = false, just_reported;
@@ -538,6 +639,11 @@ int cmd_syscalls(int argc, char **argv)
 	if (o.mode == MODE_CMD && resolve_cmd(o.cmd[0], path, sizeof(path))) {
 		xb_err("cannot run '%s': %s", o.cmd[0], strerror(errno));
 		return 127;
+	}
+	if (o.mode == MODE_CMD) {
+		rc = resolve_user(o.user, &as);
+		if (rc)
+			return rc;
 	}
 	if (o.mode == MODE_PID && !pid_alive(o.pid)) {
 		xb_err("no such process: %d", o.pid);
@@ -568,7 +674,7 @@ int cmd_syscalls(int argc, char **argv)
 	}
 
 	if (o.mode == MODE_CMD) {
-		pid = spawn(path, o.cmd, &go_fd, &err_fd);
+		pid = spawn(path, o.cmd, &as, &go_fd, &err_fd);
 		if (pid < 0) {
 			rc = XB_EXIT_ENV;
 			goto out;
