@@ -41,16 +41,17 @@ ve tek bir okunabilir sonuçla verir.
   En üstte tek satırlık bir hüküm verir (ör. `CPU contention: 'make' (pid
   4211) used 2.9 of 3 CPUs; 14 tasks waited 31.2 s total for CPU`). Hüküm
   her zaman yanındaki sayılarla desteklenir.
-- **G3:** Düşük yük. Ölçülebilir hedefler:
-  - **Sürüm kapısı (zorunlu):** Gerçekçi yükte (ör. `tar` ile çok sayıda dosya
-    açmak, sıkıştırma, derleme) yavaşlama **%5'in altında** olmalı ve aynı yük
-    altında `strace -c`'den **en az 10 kat az** yavaşlatmalı.
-  - **En kötü durum (ölçülür ve yayınlanır, kapı değil):** Döngüde
-    `getppid()` gibi çok kısa syscall'larda izleme maliyeti syscall'ın
-    kendisiyle aynı mertebede olabilir. Bu sayı dürüstçe ölçülüp README'de
-    yayınlanır. Bu senaryo için hedef sadece "`strace -c`'den en az 10 kat az".
+- **G3:** Düşük yük. Ölçülebilir hedefler (sahibin 2026-11-21 kararıyla
+  güncellendi, bkz. 12.10):
+  - **Sürüm kapısı (zorunlu):**
+    - Tipik yükte (`gzip`, derleme) yavaşlama **%5'in altında**.
+    - **Her** ölçülen yükte `strace -c -f`'ten **en az 10 kat az** yavaşlatma.
+  - **Ölçülür ve yayınlanır, %5 kapısı yok:** Syscall yoğun yükler
+    (döngüde `getppid()`, çok sayıda küçük önbellekli dosyayla `tar`). Her
+    syscall'ın süresini ölçmenin bu yüklerde bir alt sınırı var (bkz. 12.10).
   - Ölçüm koşulları: CPU mitigations varsayılan (açık), iş yükü tek CPU'ya
-    sabitlenmiş (`taskset`), 5 tekrarın medyanı.
+    sabitlenmiş (`taskset`), 5 tekrarın medyanı, sadece izlenen komutun
+    süresi (aracın başlangıcı hariç).
   - `why` 10 sn çalışırken kendi CPU kullanımı bir çekirdeğin **%2'sinden** az olmalı.
   - Ölçümler `bench/` altındaki betikle tekrarlanabilir ve sonuçlar README'de
     yayınlanır.
@@ -349,3 +350,12 @@ itiraz edebilir.
      beyan edilir. Yukarı akışa patch gönderirken
      `Documentation/process/generated-content.rst` uyarınca kapak mektubunda
      hangi kısımların araçla üretildiği ve nasıl test edildiği de yazılır.
+10. **Yük kapısı güncellemesi (sahibin kararı, 2026-11-21):** İlk ölçümde
+    `tar` (+%15,4) %5 kapısını geçemedi. Bileşen ölçümü (`bpf_stats`):
+    tracepoint yolu syscall başına ~26 ns, izlenen bir syscall'ın BPF süresi
+    task local storage ile ~230 ns. Saniyede ~580 bin kısa syscall yapan
+    `tar` için kusursuz kodla bile alt sınır ~%8-9. Sahibi "2. tur
+    iyileştirme + kapıyı güncelle" seçeneğini seçti: %5 kapısı tipik yükler
+    için, syscall yoğun yükler ölçülüp yayınlanır, strace'e göre 10 kat şartı
+    her yükte geçerli. Sadece sayım yapan `--count` modu gelecekte
+    değerlendirilebilir.

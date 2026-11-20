@@ -21,7 +21,7 @@
 - No runtime dependency besides libc, libelf, zlib (libbpf is static).
 - Version string: `xbnch 0.1.0-dev`.
 - Commits: author is the git-configured owner; message ends with `Assisted-by: Claude Code`; **never add `Signed-off-by`** (the owner adds it, spec 12.9).
-- Overhead gate (spec G3): realistic workloads < 5 % slowdown and ≥ 10× less slowdown than `strace -c`; `getppid()` worst case is measured and published, not gated. Measurement: default mitigations, workload pinned with `taskset -c 1`, median of 5 runs.
+- Overhead gate (spec G3, updated 2026-11-21): typical workloads (gzip, make) < 5 % slowdown; every workload ≥ 10× less slowdown than `strace -c -f`; syscall-dense workloads (getppid loop, tar) are measured and published without the 5 % gate. Measurement: default mitigations, workload pinned with `taskset -c 1`, median of 5 runs.
 
 ## Review Focus
 
@@ -237,7 +237,7 @@ bench/overhead.sh                 baseline vs xbnch vs strace -c
 - Create: `bench/overhead.sh`, `bench/getppid_loop.c`; Modify: `README.md`, `Makefile` (`make bench`)
 
 - [ ] **Step 1:** `bench/overhead.sh` runs each workload 5× pinned with `taskset -c 1` in three modes (baseline, `xbnch syscalls -- CMD`, `strace -c -f -o /dev/null CMD`), reports median wall time and slowdown %. Workloads: (a) `getppid_loop` 10 M calls (worst case), (b) `tar -cf /dev/null /usr/include` (many open/read), (c) `gzip -c` of a 200 MB file to `/dev/null`, (d) `make -C <this repo> clean all` with `-j1`.
-- [ ] **Step 2:** Run on the VDS. Gate: (b), (c), (d) slowdown < 5 % and each ≤ 1/10 of strace's slowdown. If the gate fails: profile with `bpftool prog profile` / `perf stat` on the BPF programs, fix (e.g. avoid `start` hash lookups via `BPF_MAP_TYPE_TASK_STORAGE` when the kernel has it) and re-run. Stop and report to the owner if still failing after two optimization rounds.
+- [ ] **Step 2:** Run on the VDS. Gate (updated): (c), (d) slowdown < 5 %; all four ≤ 1/10 of strace's slowdown; (a), (b) published. If the gate fails: profile with `bpftool prog profile` / `perf stat` on the BPF programs, fix (e.g. avoid `start` hash lookups via `BPF_MAP_TYPE_TASK_STORAGE` when the kernel has it) and re-run. Stop and report to the owner if still failing after two optimization rounds.
 - [ ] **Step 3:** Put the result table (kernel, CPU, VM type, numbers including the (a) worst case) in README under "Overhead". Commit: `bench: measure overhead against strace`.
 
 ### Task 10: Style and release hygiene for the first milestone

@@ -83,17 +83,28 @@ static __always_inline void account(struct xb_sc_stat *st, __u64 delta,
 SEC("tp_btf/sys_enter")
 int BPF_PROG(sys_enter, struct pt_regs *regs, long id)
 {
-	struct start_val *sv;
+	struct task_struct *task;
+	struct start_val *sv = NULL;
 
 	if (id < 0 || id >= XB_MAX_SYSCALLS)
 		return 0;
-	if (!is_traced(bpf_get_current_pid_tgid() >> 32))
-		return 0;
+	task = bpf_get_current_task_btf();
 
-	sv = bpf_task_storage_get(&start, bpf_get_current_task_btf(), NULL,
-				  BPF_LOCAL_STORAGE_GET_F_CREATE);
-	if (!sv)
-		return 0;
+	/*
+	 * In follow mode is_traced() is a hash lookup. A task that already
+	 * has storage was found to be traced before (a traced process stays
+	 * traced), so look at the storage first.
+	 */
+	if (follow)
+		sv = bpf_task_storage_get(&start, task, NULL, 0);
+	if (!sv) {
+		if (!is_traced(bpf_get_current_pid_tgid() >> 32))
+			return 0;
+		sv = bpf_task_storage_get(&start, task, NULL,
+					  BPF_LOCAL_STORAGE_GET_F_CREATE);
+		if (!sv)
+			return 0;
+	}
 	sv->ts = bpf_ktime_get_ns();
 	sv->nr = id;
 	return 0;
@@ -107,6 +118,11 @@ int BPF_PROG(sys_exit, struct pt_regs *regs, long ret)
 	struct xb_tid_nr key;
 	__u64 delta;
 	__u32 nr;
+
+	/* Cheap early exit for the other processes when tracing one pid. */
+	if (!trace_all && !follow &&
+	    bpf_get_current_pid_tgid() >> 32 != targ_tgid)
+		return 0;
 
 	sv = bpf_task_storage_get(&start, bpf_get_current_task_btf(), NULL, 0);
 	if (!sv || !sv->ts)

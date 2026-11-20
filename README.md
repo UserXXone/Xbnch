@@ -48,16 +48,22 @@ kernel:   6.8.0-41-generic, vmware VM
 cpu:      Intel(R) Xeon(R) Platinum 8168 CPU @ 2.70GHz, 3 CPUs, mitigations default
 
 WORKLOAD         BASE      XBNCH     STRACE     XBNCH%    STRACE%    RATIO
-getppid         0.798      1.066     34.644      33.6%    4242.3%     126x
-tar             1.010      1.165     19.822      15.4%    1863.0%     121x
-gzip            3.507      3.507      3.775       0.0%       7.7%      inf
-make           14.031     14.019     17.256      -0.1%      23.0%      inf
+getppid         0.795      1.051     40.271      32.1%    4963.7%     155x
+tar             1.001      1.093     17.971       9.1%    1694.9%     186x
+gzip            3.531      3.523      3.826      -0.2%       8.3%      inf
+make           14.431     14.870     18.790       3.0%      30.2%      10x
 ```
 
 - `getppid`: 1M calls of the cheapest syscall, the worst case for any
-  syscall tracer (about 270 ns added per traced syscall on this VM).
+  syscall tracer (roughly 250 ns added per traced syscall on this VM).
 - `tar`: archiving ~35k small cached files to a pipe, very syscall-dense.
 - `gzip`, `make` (building libbpf with `-j1`): typical workloads.
+
+Every syscall of the traced process is timed, so the cost grows with the
+syscall rate: typical programs stay within a few percent, syscall-dense ones
+pay more, but always far less than with strace. On this shared VM the
+numbers vary by a few percentage points between runs (`make` measured
+-0.1 % in an earlier run).
 
 ## Design
 
