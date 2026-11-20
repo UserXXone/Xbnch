@@ -24,10 +24,15 @@ struct start_val {
 	__u32 nr;
 };
 
+/*
+ * Entry time of the syscall in progress, stored on the task itself: much
+ * cheaper than a hash map (no insert/delete per syscall) and freed together
+ * with the task. ts == 0 means no syscall is being timed.
+ */
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 65536);
-	__type(key, __u32);		/* tid */
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
 	__type(value, struct start_val);
 } start SEC(".maps");
 
@@ -78,37 +83,37 @@ static __always_inline void account(struct xb_sc_stat *st, __u64 delta,
 SEC("tp_btf/sys_enter")
 int BPF_PROG(sys_enter, struct pt_regs *regs, long id)
 {
-	__u64 pid_tgid = bpf_get_current_pid_tgid();
-	__u32 tid = (__u32)pid_tgid;
-	struct start_val v;
+	struct start_val *sv;
 
 	if (id < 0 || id >= XB_MAX_SYSCALLS)
 		return 0;
-	if (!is_traced(pid_tgid >> 32))
+	if (!is_traced(bpf_get_current_pid_tgid() >> 32))
 		return 0;
 
-	v.ts = bpf_ktime_get_ns();
-	v.nr = id;
-	bpf_map_update_elem(&start, &tid, &v, BPF_ANY);
+	sv = bpf_task_storage_get(&start, bpf_get_current_task_btf(), NULL,
+				  BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!sv)
+		return 0;
+	sv->ts = bpf_ktime_get_ns();
+	sv->nr = id;
 	return 0;
 }
 
 SEC("tp_btf/sys_exit")
 int BPF_PROG(sys_exit, struct pt_regs *regs, long ret)
 {
-	__u32 tid = (__u32)bpf_get_current_pid_tgid();
 	struct xb_sc_stat *st;
 	struct start_val *sv;
 	struct xb_tid_nr key;
 	__u64 delta;
 	__u32 nr;
 
-	sv = bpf_map_lookup_elem(&start, &tid);
-	if (!sv)
+	sv = bpf_task_storage_get(&start, bpf_get_current_task_btf(), NULL, 0);
+	if (!sv || !sv->ts)
 		return 0;
 	delta = bpf_ktime_get_ns() - sv->ts;
 	nr = sv->nr;
-	bpf_map_delete_elem(&start, &tid);
+	sv->ts = 0;
 
 	if (nr >= XB_MAX_SYSCALLS)
 		return 0;
@@ -116,7 +121,7 @@ int BPF_PROG(sys_exit, struct pt_regs *regs, long ret)
 	if (per_thread) {
 		struct xb_sc_stat zero = {};
 
-		key.tid = tid;
+		key.tid = (__u32)bpf_get_current_pid_tgid();
 		key.nr = nr;
 		st = bpf_map_lookup_elem(&tstats, &key);
 		if (!st) {
@@ -152,11 +157,7 @@ int BPF_PROG(handle_fork, struct task_struct *parent, struct task_struct *child)
 SEC("tp_btf/sched_process_exit")
 int BPF_PROG(handle_exit, struct task_struct *p)
 {
-	__u32 tid = BPF_CORE_READ(p, pid);
 	__u32 tgid = BPF_CORE_READ(p, tgid);
-
-	/* A thread that dies inside exit()/exit_group() never reaches sys_exit. */
-	bpf_map_delete_elem(&start, &tid);
 
 	/* Forget the process once its last thread is gone. */
 	if (follow && !BPF_CORE_READ(p, signal, live.counter))

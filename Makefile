@@ -111,7 +111,11 @@ check:
 		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO,VOLATILE \
 		-f $$(find src -name '*.c' -o -name '*.h' | sort)
 
-bench: xbnch
+$(OUTPUT)/bench/%: bench/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -o $@ $<
+
+bench: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/bench/getppid_loop
 	@test -x bench/overhead.sh || { echo "no benchmark yet"; exit 0; }
 	bench/overhead.sh
 

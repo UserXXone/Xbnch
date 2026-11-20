@@ -44,8 +44,6 @@ else
 	fail "nanosleep avg" "got '${avg}' us, want 10000..20000"
 fi
 
-check_eq "start map is empty afterwards" \
-	"$(sed -n 's/^start entries: //p' "$tmp/err")" "0"
 check_eq "tracked map is empty afterwards" \
 	"$(sed -n 's/^tracked entries: //p' "$tmp/err")" "0"
 

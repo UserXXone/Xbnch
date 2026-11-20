@@ -768,8 +768,6 @@ int cmd_syscalls(int argc, char **argv)
 	}
 
 	if (o.debug_maps) {
-		fprintf(stderr, "start entries: %d\n",
-			count_keys(bpf_map__fd(skel->maps.start)));
 		fprintf(stderr, "tracked entries: %d\n",
 			count_keys(bpf_map__fd(skel->maps.tracked)));
 	}
