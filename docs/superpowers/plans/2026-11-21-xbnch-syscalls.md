@@ -105,7 +105,7 @@ bench/overhead.sh                 baseline vs xbnch vs strace -c
   - `xb_hist_slot(0) == 0`, `(1) == 1`, `(2) == 2`, `(3) == 2`, `(4) == 3`, `(1023) == 10`, `(1024) == 11`, `(~0ULL) == 31` (clamped).
   - `xb_hist_print` with slots `{0,0,3,1}` and unit `"ns"` produces exactly:
     ```
-         ns               : count    distribution
+        ns               : count    distribution
          2 -> 3          : 3        |****************************************|
          4 -> 7          : 1        |*************                           |
     ```
