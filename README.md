@@ -6,7 +6,7 @@ two questions with a single binary and low overhead:
 
 - `xbnch syscalls`: which system calls does a program make, how often, and
   how long do they take? (like `strace -c`, without slowing the target down
-  as much). Works. Overhead numbers are still to be measured.
+  as much). Works, see [Usage](#usage) and [Overhead](#overhead).
 - `xbnch why`: why is this system slow? *Planned.*
 
 Status: early development, nothing is released yet.
@@ -20,7 +20,8 @@ make
 ./xbnch --version
 ```
 
-Run the unit tests with `make test` (no root needed).
+Run the unit tests with `make test` (no root needed) and the integration
+tests with `sudo make test-integration`.
 
 ### Requirements
 
@@ -36,6 +37,61 @@ sudo apt install clang llvm make libelf-dev zlib1g-dev bpftool
 ```
 
 (on Ubuntu the package providing `bpftool` is `linux-tools-generic`.)
+
+## Usage
+
+Run a command and see what it spends its system call time on. With a
+command, the table goes to stderr so it does not mix with the command's own
+output (`-o FILE` writes it to a file instead):
+
+```
+$ sudo xbnch syscalls --top 8 -- tar -C / -cf /dev/null usr/include
+Traced tar for 0.03 s.
+SYSCALL                  COUNT    ERRORS     TOTAL(ms)     AVG(us)     MAX(us)
+newfstatat                4804         0         8.688       1.808     123.797
+getdents64                 474         0         2.888       6.094     281.267
+openat                     273        24         0.541       1.982      11.080
+close                      256         0         0.397       1.551      16.277
+execve                       1         0         0.343     343.032     343.032
+fstat                      724         0         0.313       0.433      16.844
+mmap                        22         0         0.119       5.402      13.752
+fcntl                      477         0         0.093       0.195       0.860
+```
+
+The command runs as the user who called `sudo` (or `-u USER`), not as root,
+and its children are traced too.
+
+Attach to a running process for two seconds:
+
+```
+$ sudo xbnch syscalls -p $(pidof dd) -d 2
+Tracing the process ... Hit Ctrl-C to end.
+Traced the process for 2.01 s.
+SYSCALL                  COUNT    ERRORS     TOTAL(ms)     AVG(us)     MAX(us)
+read                    808942         0       359.939       0.445      62.359
+write                   808942         0       204.751       0.253      35.376
+```
+
+Show the latency distribution of one system call:
+
+```
+$ sudo xbnch syscalls --top 3 --hist openat -- find /usr/share/doc -name '*.gz' > /dev/null
+Traced find for 0.03 s.
+SYSCALL                  COUNT    ERRORS     TOTAL(ms)     AVG(us)     MAX(us)
+getdents64                1758         0         4.215       2.397     312.204
+newfstatat                1758         0         2.482       1.412      14.472
+openat                     901        12         1.571       1.743      14.048
+
+    ns               : count    distribution
+  1024 -> 2047       : 799      |****************************************|
+  2048 -> 4095       : 90       |****                                    |
+  4096 -> 8191       : 9        |                                        |
+  8192 -> 16383      : 3        |                                        |
+```
+
+Other options: `-a` traces the whole system, `-f` follows the children of
+`-p PID`, `-i SECONDS` prints a table every interval, `-t` breaks the results
+down per thread. See `xbnch syscalls --help`.
 
 ## Overhead
 
