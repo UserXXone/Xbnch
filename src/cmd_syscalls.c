@@ -60,6 +60,8 @@ struct opts {
 	double duration;	/* 0: until the target exits or Ctrl+C */
 	double interval;	/* 0: a single report at the end */
 	char **cmd;		/* NULL-terminated */
+	const char *out_path;	/* -o FILE */
+	FILE *out;		/* where the results go */
 };
 
 static volatile sig_atomic_t stop_sig;
@@ -77,7 +79,8 @@ static void usage(FILE *f)
 		"       xbnch syscalls [OPTIONS] -- COMMAND [ARGS...]\n"
 		"\n"
 		"Report, per syscall, the number of calls, errors and latency.\n"
-		"The table goes to stdout, progress messages to stderr.\n"
+		"The results go to stdout, or to stderr when running a COMMAND so\n"
+		"that they do not mix with its output; -o FILE overrides both.\n"
 		"\n"
 		"Options:\n"
 		"  -p PID       trace one process (all its threads)\n"
@@ -87,6 +90,7 @@ static void usage(FILE *f)
 		"  -i SECONDS   print and reset the table every SECONDS\n"
 		"  -t           break the results down per thread\n"
 		"  -u USER      run the command as USER (default: the sudo caller)\n"
+		"  -o FILE      write the results to FILE\n"
 		"  --top N      show only the N syscalls with the most total time\n"
 		"  --hist NAME  also print the latency histogram of syscall NAME\n"
 		"  -h, --help   show this help\n"
@@ -132,7 +136,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 	int c, rc;
 
 	optind = 1;
-	while ((c = getopt_long(argc, argv, "+hp:fad:i:tu:", longopts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+hp:fad:i:tu:o:", longopts, NULL)) != -1) {
 		rc = XB_EXIT_OK;
 		switch (c) {
 		case 'h':
@@ -165,6 +169,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case 'u':
 			o->user = optarg;
+			break;
+		case 'o':
+			o->out_path = optarg;
 			break;
 		case OPT_TOP:
 			top = strtol(optarg, &end, 10);
@@ -590,17 +597,17 @@ static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
 	xb_sc_sort(rows, nrows);
 
 	if ((*nreports)++)
-		putchar('\n');
-	xb_sc_print(stdout, rows, nrows, o->top, o->per_thread);
+		fputc('\n', o->out);
+	xb_sc_print(o->out, rows, nrows, o->top, o->per_thread);
 
 	if (o->hist_nr >= 0) {
 		for (i = 0; i < nrows; i++)
 			if ((int)rows[i].nr == o->hist_nr)
 				xb_sc_merge(&hist, &rows[i].st);
-		putchar('\n');
-		xb_hist_print(stdout, hist.hist, XB_HIST_SLOTS, "ns");
+		fputc('\n', o->out);
+		xb_hist_print(o->out, hist.hist, XB_HIST_SLOTS, "ns");
 	}
-	fflush(stdout);
+	fflush(o->out);
 	free(rows);
 	return 0;
 }
@@ -650,13 +657,24 @@ int cmd_syscalls(int argc, char **argv)
 		return XB_EXIT_USAGE;
 	}
 
+	o.out = o.mode == MODE_CMD ? stderr : stdout;
+	if (o.out_path) {
+		/* close-on-exec: the traced command must not inherit it */
+		o.out = fopen(o.out_path, "we");
+		if (!o.out) {
+			xb_err("cannot open '%s': %s", o.out_path, strerror(errno));
+			return XB_EXIT_USAGE;
+		}
+	}
+
 	libbpf_set_print(libbpf_print);
 	install_handlers();
 
 	skel = syscalls_bpf__open();
 	if (!skel) {
 		xb_err("cannot open BPF object: %s", strerror(errno));
-		return XB_EXIT_ENV;
+		rc = XB_EXIT_ENV;
+		goto out;
 	}
 	skel->rodata->follow = o.mode == MODE_CMD || o.follow;
 	skel->rodata->trace_all = o.mode == MODE_ALL;
@@ -752,7 +770,7 @@ int cmd_syscalls(int argc, char **argv)
 	}
 	t1 = now_sec();
 
-	fprintf(stderr, "Traced %s for %.1f s.\n",
+	fprintf(stderr, "Traced %s for %.2f s.\n",
 		o.mode == MODE_CMD ? o.cmd[0] :
 		o.mode == MODE_PID ? "the process" : "all processes",
 		t1 - t0);
@@ -777,5 +795,9 @@ int cmd_syscalls(int argc, char **argv)
 	rc = stop_sig ? 128 + stop_sig : XB_EXIT_OK;
 out:
 	syscalls_bpf__destroy(skel);
+	if (o.out_path && fclose(o.out) && !rc) {
+		xb_err("cannot write '%s': %s", o.out_path, strerror(errno));
+		rc = XB_EXIT_ENV;
+	}
 	return rc;
 }

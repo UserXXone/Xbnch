@@ -359,3 +359,8 @@ itiraz edebilir.
     için, syscall yoğun yükler ölçülüp yayınlanır, strace'e göre 10 kat şartı
     her yükte geçerli. Sadece sayım yapan `--count` modu gelecekte
     değerlendirilebilir.
+11. **Çıktı yeri (sahibin onayı, 2026-11-21):** Komut modunda (`-- KOMUT`)
+    tablo stderr'e yazılır, `strace -c`, `perf stat` ve `time` gibi; böylece
+    komutun kendi stdout'u temiz kalır ve boruya verilebilir. `-p` ve `-a`
+    modlarında tablo stdout'a gider. `-o DOSYA` her modda tabloyu dosyaya
+    yazar; dosya close-on-exec açılır, izlenen komuta geçmez.

@@ -30,7 +30,7 @@ check_eq() {
 col() { awk -v s="$1" -v c="$2" '$1 == s { print $c }' "$tmp/out"; }
 
 # --- main workload, all columns -------------------------------------------
-"$XBNCH" syscalls --debug-maps -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+"$XBNCH" syscalls --debug-maps -o "$tmp/out" -- "$WORKLOAD" 2> "$tmp/err"
 check_eq "workload exit status" "$?" "0"
 
 check_eq "getppid count" "$(col getppid 2)" "10000"
@@ -130,7 +130,7 @@ else
 fi
 wait "$xpid"
 check_eq "Ctrl+C exit status" "$?" "130"
-grep -q '^SYSCALL' "$tmp/out" && pass "Ctrl+C prints results" || fail "Ctrl+C prints results" "no table"
+grep -q '^SYSCALL' "$tmp/err" && pass "Ctrl+C prints results" || fail "Ctrl+C prints results" "no table"
 if [ -n "$cpid" ] && kill -0 "$cpid" 2> /dev/null; then
 	fail "Ctrl+C leaves no command behind" "pid $cpid still running"
 	kill -KILL "$cpid"
@@ -150,13 +150,13 @@ check_eq "-p -f exit status" "$?" "0"
 check_eq "-p -f follows children (getppid)" "$(col getppid 2)" "10000"
 
 # --- -t per-thread, --hist, --top ---------------------------------------------
-"$XBNCH" syscalls -t -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+"$XBNCH" syscalls -t -o "$tmp/out" -- "$WORKLOAD" 2> "$tmp/err"
 check_eq "-t exit status" "$?" "0"
 check_eq "-t header has TID column" "$(grep -c '^TID ' "$tmp/out")" "1"
 check_eq "-t getppid total" \
 	"$(awk '$2 == "getppid" { s += $3 } END { print s + 0 }' "$tmp/out")" "10000"
 
-"$XBNCH" syscalls --hist nanosleep -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+"$XBNCH" syscalls --hist nanosleep -o "$tmp/out" -- "$WORKLOAD" 2> "$tmp/err"
 check_eq "--hist exit status" "$?" "0"
 check_eq "--hist prints one histogram" "$(grep -c 'distribution' "$tmp/out")" "1"
 check_eq "--hist 10 ms slot count" \
@@ -166,7 +166,7 @@ check_eq "--hist 10 ms slot count" \
 check_eq "--hist unknown exit status" "$?" "1"
 check_eq "--hist unknown message" "$(head -1 "$tmp/err")" "xbnch: unknown syscall 'nope'"
 
-"$XBNCH" syscalls --top 3 -- "$WORKLOAD" > "$tmp/out" 2> "$tmp/err"
+"$XBNCH" syscalls --top 3 -o "$tmp/out" -- "$WORKLOAD" 2> "$tmp/err"
 check_eq "--top 3 prints 3 rows" "$(($(wc -l < "$tmp/out") - 1))" "3"
 
 # --- -a does not count xbnch itself --------------------------------------------
@@ -190,9 +190,30 @@ check_eq "-u unknown user message" "$(head -1 "$tmp/err")" "xbnch: no such user:
 check_eq "-u without a command exit status" "$?" "1"
 
 # the privilege drop must not show up in the results
-"$XBNCH" syscalls -u nobody -- true > "$tmp/out" 2> "$tmp/err"
+"$XBNCH" syscalls -u nobody -o "$tmp/out" -- true 2> "$tmp/err"
 check_eq "-u: setuid/initgroups not counted" \
 	"$(awk '$1 == "setuid" || $1 == "setgid" || $1 == "setgroups" { n++ } END { print n + 0 }' "$tmp/out")" "0"
+
+# --- where the results go ----------------------------------------------------------
+"$XBNCH" syscalls -- echo hello > "$tmp/out" 2> "$tmp/err"
+check_eq "command mode: stdout is only the command's" "$(cat "$tmp/out")" "hello"
+check_eq "command mode: table on stderr" "$(grep -c '^SYSCALL' "$tmp/err")" "1"
+
+"$XBNCH" syscalls -o "$tmp/res" -- ls -l /proc/self/fd > "$tmp/out" 2> "$tmp/err"
+check_eq "-o: exit status" "$?" "0"
+check_eq "-o: table in FILE" "$(grep -c '^SYSCALL' "$tmp/res")" "1"
+check_eq "-o: no table on stderr" "$(grep -c '^SYSCALL' "$tmp/err")" "0"
+check_eq "-o: FILE not inherited by the command" \
+	"$(grep -c -- "-> $tmp/res" "$tmp/out")" "0"
+
+"$XBNCH" syscalls -a -d 1 -o "$tmp/res" > "$tmp/out" 2> "$tmp/err"
+check_eq "-o with -a: stdout empty" "$(wc -c < "$tmp/out")" "0"
+check_eq "-o with -a: table in FILE" "$(grep -c '^SYSCALL' "$tmp/res")" "1"
+
+"$XBNCH" syscalls -o /nonexistent/dir/res -- true > /dev/null 2> "$tmp/err"
+check_eq "-o unwritable exit status" "$?" "1"
+check_eq "-o unwritable message" "$(head -1 "$tmp/err")" \
+	"xbnch: cannot open '/nonexistent/dir/res': No such file or directory"
 
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"
