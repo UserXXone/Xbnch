@@ -364,3 +364,28 @@ itiraz edebilir.
     komutun kendi stdout'u temiz kalır ve boruya verilebilir. `-p` ve `-a`
     modlarında tablo stdout'a gider. `-o DOSYA` her modda tabloyu dosyaya
     yazar; dosya close-on-exec açılır, izlenen komuta geçmez.
+12. **`why` ölçüm yöntemi (Claude'un kararı, 2026-11-21, plan:
+    `plans/2026-11-21-xbnch-why.md`):**
+    - **CPU bekleme ve CPU zamanı sayaçtan okunur, olaydan değil.** Çekirdek
+      her thread için `sched_info.run_delay` (CPU sırası bekleme) ve
+      `se.sum_exec_runtime` (CPU zamanı) sayaçlarını zaten tutuyor. Pencere
+      başında ve sonunda bir BPF task iterator bunları okur. Böylece 8.3'teki
+      `sched_wakeup`/`sched_switch` ile kuyruk gecikmesi ölçmeye gerek kalmaz
+      ve sıcak yolda maliyet olmaz. Ayrıca tek başına bir CPU'da hiç
+      `sched_switch` yapmadan dönen meşgul döngü de doğru sayılır.
+    - Disk baytları aynı iterator ile `ioac`'tan okunur (12.4 ile aynı).
+      Pencere içinde ölen thread'ler `sched_process_exit` anında hesaplanır.
+      Başlangıç görüntüsü olmayan ve pencereden önce başlamış thread'ler hiç
+      sayılmaz (bütün ömrünü pencereye yazmamak için).
+    - **Olay izleme sadece sayacı olmayan iki şey için:** kesintisiz uyku
+      (`sched_switch` → `sched_wakeup`, `TASK_NOLOAD` olan boşta bekleyen
+      çekirdek thread'leri hariç) ve bellek geri kazanma (direct reclaim'e ek
+      olarak cgroup bellek sınırından gelen `memcg` reclaim de).
+    - **RSS artışı `/proc/<pid>/statm`'den** okunur (12.3'ü değiştirir).
+      Sebep: `mm->rss_stat` yapısı 6.2'de per-CPU sayaca çevrildi, iki
+      düzeni CO-RE ile okumak kırılgan. Bedeli: pencere içinde doğup ölen
+      süreçlerin RSS artışı görünmez.
+    - **PSI `avg10` yerine `total=` farkı** kullanılır: pencerenin tam
+      süresine ait yüzdeyi verir.
+    - Kernel'de bu yöntemin dayandığı varsayımlar planın 1. görevinde
+      (spike) VDS'te doğrulanır, sonuçlar buraya eklenir.
