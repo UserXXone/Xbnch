@@ -387,5 +387,31 @@ itiraz edebilir.
       süreçlerin RSS artışı görünmez.
     - **PSI `avg10` yerine `total=` farkı** kullanılır: pencerenin tam
       süresine ait yüzdeyi verir.
-    - Kernel'de bu yöntemin dayandığı varsayımlar planın 1. görevinde
-      (spike) VDS'te doğrulanır, sonuçlar buraya eklenir.
+    - **Spike sonuçları (VDS, 6.8, 2026-11-22), hepsi doğrulandı:**
+      - `iter/task` içinde `bpf_task_storage_get(..., F_CREATE)` çalışıyor;
+        ikinci turda kayıt bulunuyor (266/266 thread).
+      - Iterator'ın okuduğu `sum_exec_runtime` ve `run_delay`,
+        `/proc/<pid>/schedstat` ile **birebir aynı**; `ioac.write_bytes`
+        `/proc/<pid>/io` ile birebir aynı.
+      - 3 CPU'da 4 meşgul süreç: süreç başına `run_delay` 3 sn'de 0,83 sn
+        (beklenen ~%25). Aynı sürede tüm sistemde sadece 2745
+        `sched_switch` oldu: tek başına dönen döngüler neredeyse hiç
+        bağlam değiştirmiyor, sayaç yöntemi bu yüzden şart.
+      - `sched_switch`'te `prev->__state`: O_DIRECT `dd` için 0x2
+        (3 sn'de 22272 kez). Boşta bekleyen çekirdek thread'leri 0x402
+        (`TASK_IDLE`) olarak görünüyor (11530 kez): `TASK_NOLOAD`
+        hariç tutulmazsa her boş sistem "IO bekliyor" görünürdü. 0x102
+        (`TASK_KILLABLE`) de görüldü; kural bunu doğru şekilde sayar.
+      - `task->start_time` ile `bpf_ktime_get_ns()` aynı saat
+        (CLOCK_MONOTONIC): fork'tan hemen önce alınan zamandan 132 µs
+        sonra.
+      - 64 MB sınırlı cgroup'ta 256 MB dokunan süreç: `memcg` reclaim
+        olayları geliyor (4 sn'de 1866), süreç 0,91 sn reclaim'de kaldı,
+        sistem PSI memory ~%16. `direct` reclaim hiç gelmedi: cgroup
+        sınırı varken sadece `memcg` olayları geliyor, ikisini de izlemek
+        şart.
+      - **Plan değişikliği:** reclaim bekleme yükü 0,23 idi, CPU/IO için
+        konan 0,5 eşiğinin altında. Bellek için ayrı eşik 0,1. Swap-in
+        de disk okuması ve kesintisiz uyku üretiyor (634 MB `read_bytes`),
+        bu yüzden Görev 7 bellek senaryosunun "I/O" değil "bellek" hükmü
+        aldığını ayrıca test eder.
