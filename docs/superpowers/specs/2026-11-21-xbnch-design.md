@@ -415,7 +415,8 @@ itiraz edebilir.
         de disk okuması ve kesintisiz uyku üretiyor (634 MB `read_bytes`),
         bu yüzden Görev 7 bellek senaryosunun "I/O" değil "bellek" hükmü
         aldığını ayrıca test eder.
-    - **Uygulama sırasında değişenler (2026-11-27, Görev 5-7):**
+    - **Uygulama sırasında değişenler (2026-11-27, Görev 5-7; sahibi
+      sonradan onayladı, 2026-11-27):**
       - Bellek hükmünde reclaim'de en çok takılan süreç her zaman adıyla
         yazılır. RSS büyümesi sadece 64 MiB ve üstündeyse eklenir. Sebep:
         cgroup sınırındaki süreç büyüyemiyor, ilk kural 1,5 MiB büyüyen
