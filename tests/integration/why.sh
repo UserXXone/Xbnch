@@ -130,6 +130,85 @@ check_eq "blocked map empty afterwards" \
 check_eq "reclaim map empty afterwards" \
 	"$(sed -n 's/^reclaim entries: //p' "$tmp/err")" "0"
 
+# --- verdicts ------------------------------------------------------------------
+ncpu=$(nproc)
+
+"$W" --cpu $((ncpu * 2)) --time 6 & wpid=$!
+sleep 1
+"$XBNCH" why -d 3 > "$tmp/out" 2> "$tmp/err"
+check_eq "report exit status" "$?" "0"
+wait $wpid
+case "$(head -1 "$tmp/out")" in
+"VERDICT: CPU contention: 'why_workload' (pid $wpid"*) pass "CPU verdict names the busy process" ;;
+*) fail "CPU verdict" "$(head -1 "$tmp/out")" ;;
+esac
+check_eq "CPU: first CONSUMING row" \
+	"$(awk '/^CONSUMING/ { getline; print $2; exit }' "$tmp/out")" "$wpid"
+
+"$W" --cpu $((ncpu * 2)) --time 6 & wpid=$!
+sleep 1
+"$XBNCH" why --no-psi -d 3 > "$tmp/out" 2> "$tmp/err"
+wait $wpid
+check_eq "--no-psi: note printed" "$(sed -n 2p "$tmp/out")" \
+	"PSI unavailable: verdict based on BPF data only"
+case "$(head -1 "$tmp/out")" in
+"VERDICT: CPU contention: 'why_workload' (pid $wpid"*) pass "--no-psi: CPU verdict from BPF data alone" ;;
+*) fail "--no-psi: CPU verdict" "$(head -1 "$tmp/out")" ;;
+esac
+
+"$W" --io /var/tmp/xb-io.$$ --time 6 & wpid=$!
+sleep 1
+"$XBNCH" why -d 3 > "$tmp/out" 2> "$tmp/err"
+wait $wpid
+case "$(head -1 "$tmp/out")" in
+"VERDICT: I/O wait:"*"top disk user 'why_workload' (pid $wpid"*) pass "I/O verdict names the writer" ;;
+*) fail "I/O verdict" "$(head -1 "$tmp/out")" ;;
+esac
+
+if command -v systemd-run > /dev/null && [ -n "$(swapon --noheadings 2>/dev/null)" ]; then
+	# Swap-in also causes disk reads and uninterruptible sleep: must
+	# still be a memory verdict, naming the stalled process. One process
+	# alone keeps memory PSI at 10-24 % on the test VM, close to the
+	# 10 % threshold, so up to 3 attempts.
+	got=""
+	for attempt in 1 2 3; do
+		systemd-run --scope --quiet -p MemoryMax=64M "$W" --mem 256 --time 6 &
+		wpid=$!
+		sleep 1
+		"$XBNCH" why -d 3 > "$tmp/out" 2> "$tmp/err"
+		wait $wpid
+		got=$(head -1 "$tmp/out")
+		case "$got" in
+		"VERDICT: Memory pressure:"*"most affected: 'why_workload' (pid $wpid"*) break ;;
+		esac
+	done
+	case "$got" in
+	"VERDICT: Memory pressure:"*"most affected: 'why_workload' (pid $wpid"*) pass "memory verdict names the stalled process (attempt $attempt)" ;;
+	*) fail "memory verdict" "$got" ;;
+	esac
+else
+	echo "SKIP  memory verdict: needs systemd-run and swap"
+fi
+
+"$XBNCH" why -d 2 > "$tmp/out" 2> "$tmp/err"
+case "$(head -1 "$tmp/out")" in
+"VERDICT: No significant bottleneck found"*) pass "idle system: no bottleneck" ;;
+*) fail "idle verdict" "$(head -1 "$tmp/out")" ;;
+esac
+
+# --- Ctrl+C ends the window early, -o FILE ------------------------------------
+"$XBNCH" why -d 30 -o "$tmp/res" > "$tmp/out" 2> "$tmp/err" &
+xpid=$!
+wait_for "$tmp/err" "Sampling" 10
+sleep 1
+kill -INT $xpid
+wait $xpid
+check_eq "Ctrl+C exit status" "$?" "130"
+v=$(sed -n 's/^Sampled \([0-9]*\)\..*/\1/p' "$tmp/err")
+check_range "Ctrl+C: window length in s" "${v:-99}" 1 3
+check_eq "-o: report in FILE" "$(grep -c '^VERDICT: ' "$tmp/res")" "1"
+check_eq "-o: stdout empty" "$(wc -c < "$tmp/out")" "0"
+
 # --- errors ------------------------------------------------------------------
 "$XBNCH" why -d 0 > /dev/null 2> "$tmp/err"
 check_eq "-d 0 exit status" "$?" "1"

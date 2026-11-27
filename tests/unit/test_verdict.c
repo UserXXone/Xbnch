@@ -117,8 +117,9 @@ TEST(memory_names_largest_growth)
 	ASSERT_EQ_INT(v.culprit, 0);
 	ASSERT_EQ_STR(v.text,
 		"Memory pressure: 2 processes stalled 2.1 s in reclaim "
-		"(PSI memory 23%); largest RSS growth 'stress' (pid 99, "
-		"parent 'sh' pid 98) +1.2 GiB.");
+		"(PSI memory 23%); most affected: 'java' (pid 50, parent "
+		"'systemd' pid 1) stalled 1.2 s; largest RSS growth 'stress' "
+		"(pid 99, parent 'sh' pid 98) +1.2 GiB.");
 }
 
 TEST(memory_without_growth_names_top_staller)
@@ -133,6 +134,23 @@ TEST(memory_without_growth_names_top_staller)
 	ASSERT_EQ_STR(v.text,
 		"Memory pressure: 1 process stalled 1.5 s in reclaim "
 		"(PSI memory 16%); most affected: 'java' (pid 50) stalled 1.5 s.");
+}
+
+TEST(memory_small_growth_is_not_blamed)
+{
+	/* the stalled process is capped by its cgroup and cannot grow */
+	reset();
+	add(7, "memtouch", 0, "")->st.reclaim_ns = 15 * (S / 10);
+	rows[0].rss_growth = 512 * 1024;
+	add(8, "claude", 0, "")->rss_growth = 1536 * 1024;
+	in.psi_some_pct[XB_RES_MEM] = 22;
+	run();
+	ASSERT_EQ_INT(v.res, XB_RES_MEM);
+	ASSERT_EQ_INT(v.culprit, 0);
+	ASSERT_EQ_STR(v.text,
+		"Memory pressure: 1 process stalled 1.5 s in reclaim "
+		"(PSI memory 22%); most affected: 'memtouch' (pid 7) "
+		"stalled 1.5 s.");
 }
 
 TEST(memory_has_lower_wait_threshold)
@@ -150,6 +168,32 @@ TEST(memory_has_lower_wait_threshold)
 	in.psi_some_pct[XB_RES_CPU] = 16;
 	run();
 	ASSERT_EQ_INT(v.res, -1);
+}
+
+TEST(swapping_is_memory_not_io)
+{
+	/* swap-in: more I/O stall than memory stall, same process */
+	reset();
+	struct xb_why_row *m = add(7, "memtouch", 0, "");
+
+	m->st.dstate_ns = 20 * S;
+	m->st.reclaim_ns = 8 * S;
+	m->st.read_bytes = 500ULL << 20;
+	in.psi_some_pct[XB_RES_IO] = 45;
+	in.psi_some_pct[XB_RES_MEM] = 19;
+	run();
+	ASSERT_EQ_INT(v.res, XB_RES_MEM);
+	ASSERT_EQ_INT(v.culprit, 0);
+
+	/* a separate disk writer next to a little reclaim stays I/O */
+	reset();
+	add(7, "dd", 0, "")->st.dstate_ns = 20 * S;
+	rows[0].st.write_bytes = 1ULL << 30;
+	add(8, "java", 0, "")->st.reclaim_ns = 2 * S;
+	in.psi_some_pct[XB_RES_IO] = 45;
+	in.psi_some_pct[XB_RES_MEM] = 12;
+	run();
+	ASSERT_EQ_INT(v.res, XB_RES_IO);
 }
 
 TEST(idle_system)
@@ -223,9 +267,10 @@ TEST(without_psi_is_stricter)
 TEST(highest_psi_wins_ties_go_cpu_io_mem)
 {
 	reset();
+	/* different processes: no swap-in link between I/O and memory */
 	add(1, "a", 0, "")->st.runq_ns = 10 * S;
-	rows[0].st.dstate_ns = 10 * S;
-	rows[0].st.reclaim_ns = 10 * S;
+	add(2, "b", 0, "")->st.dstate_ns = 10 * S;
+	add(3, "c", 0, "")->st.reclaim_ns = 10 * S;
 	in.psi_some_pct[XB_RES_CPU] = 20;
 	in.psi_some_pct[XB_RES_IO] = 30;
 	in.psi_some_pct[XB_RES_MEM] = 25;

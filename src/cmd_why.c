@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 /* xbnch why: sample the whole system and say what it is waiting for. */
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <getopt.h>
 #include <limits.h>
@@ -13,11 +15,16 @@
 
 #include "common.h"
 #include "bpf/why.h"
+#include "lib/proc.h"
+#include "lib/psi.h"
+#include "lib/verdict.h"
+#include "lib/whyreport.h"
 #include "why.skel.h"
 
 #define OPT_TOP		1000
 #define OPT_RAW		1001
 #define OPT_DEBUG_MAPS	1002
+#define OPT_NO_PSI	1003
 #define DEFAULT_SECONDS	10.0
 #define DEFAULT_TOP	5
 #define POLL_MS		50
@@ -30,6 +37,7 @@ struct opts {
 	int top;
 	bool raw;		/* hidden: plain numbers, for tests */
 	bool debug_maps;	/* hidden: print map sizes, for tests */
+	bool no_psi;		/* hidden: act as if PSI were missing */
 	const char *out_path;
 	FILE *out;
 };
@@ -58,6 +66,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{ "top", required_argument, NULL, OPT_TOP },
 		{ "raw", no_argument, NULL, OPT_RAW },
 		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
+		{ "no-psi", no_argument, NULL, OPT_NO_PSI },
 		{ NULL, 0, NULL, 0 },
 	};
 	char *end;
@@ -92,6 +101,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case OPT_DEBUG_MAPS:
 			o->debug_maps = true;
+			break;
+		case OPT_NO_PSI:
+			o->no_psi = true;
 			break;
 		default:
 			usage(stderr);
@@ -168,10 +180,198 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 	return 0;
 }
 
+/* Resident size of every process, sorted by pid. */
+struct rss_entry {
+	pid_t pid;
+	__u64 rss;
+};
+
+struct rss_snap {
+	struct rss_entry *v;
+	size_t n, cap;
+};
+
+static int cmp_rss(const void *a, const void *b)
+{
+	const struct rss_entry *x = a, *y = b;
+
+	return (x->pid > y->pid) - (x->pid < y->pid);
+}
+
+static int rss_scan(struct rss_snap *s)
+{
+	struct dirent *de;
+	struct rss_entry e;
+	DIR *d;
+
+	s->n = 0;
+	d = opendir("/proc");
+	if (!d)
+		return -errno;
+	while ((de = readdir(d))) {
+		if (!isdigit((unsigned char)de->d_name[0]))
+			continue;
+		e.pid = atoi(de->d_name);
+		if (xb_proc_rss(e.pid, &e.rss))
+			continue;	/* exited meanwhile */
+		if (s->n == s->cap) {
+			size_t cap = s->cap ? 2 * s->cap : 1024;
+			void *v = realloc(s->v, cap * sizeof(*s->v));
+
+			if (!v) {
+				closedir(d);
+				return -ENOMEM;
+			}
+			s->v = v;
+			s->cap = cap;
+		}
+		s->v[s->n++] = e;
+	}
+	closedir(d);
+	qsort(s->v, s->n, sizeof(*s->v), cmp_rss);
+	return 0;
+}
+
+static bool rss_find(const struct rss_snap *s, pid_t pid, __u64 *rss)
+{
+	struct rss_entry key = { .pid = pid }, *e;
+
+	e = s->n ? bsearch(&key, s->v, s->n, sizeof(*s->v), cmp_rss) : NULL;
+	if (e)
+		*rss = e->rss;
+	return e;
+}
+
+static int cmp_row_pid(const void *a, const void *b)
+{
+	const struct xb_why_row *x = a, *y = b;
+
+	return (x->pid > y->pid) - (x->pid < y->pid);
+}
+
+/*
+ * One row per process seen by BPF, with its RSS growth (processes alive
+ * at the end only) and its parent's name.
+ */
+static int collect(struct why_bpf *skel, const struct rss_snap *r0,
+		   const struct rss_snap *r1, struct xb_why_row **out,
+		   size_t *nout)
+{
+	int fd = bpf_map__fd(skel->maps.procs);
+	struct xb_why_row *rows = NULL, *r, *parent, key_row;
+	size_t n = 0, cap = 0, i;
+	__u64 start, end;
+	__u32 key, next;
+	void *prev = NULL;
+
+	while (!bpf_map_get_next_key(fd, prev, &next)) {
+		key = next;
+		prev = &key;
+		if (n == cap) {
+			size_t ncap = cap ? 2 * cap : 1024;
+			void *v = realloc(rows, ncap * sizeof(*rows));
+
+			if (!v) {
+				free(rows);
+				return -ENOMEM;
+			}
+			rows = v;
+			cap = ncap;
+		}
+		r = &rows[n];
+		memset(r, 0, sizeof(*r));
+		if (bpf_map_lookup_elem(fd, &key, &r->st))
+			continue;
+		r->pid = key;
+		if (rss_find(r1, key, &end)) {
+			if (!rss_find(r0, key, &start))
+				start = 0;
+			r->rss_growth = (__s64)(end - start);
+		}
+		n++;
+	}
+
+	qsort(rows, n, sizeof(*rows), cmp_row_pid);
+	for (i = 0; i < n; i++) {
+		r = &rows[i];
+		if (!r->st.ppid)
+			continue;
+		key_row.pid = r->st.ppid;
+		key_row.st.ppid = 0;
+		parent = bsearch(&key_row, rows, n, sizeof(*rows), cmp_row_pid);
+		if (parent)
+			memcpy(r->pcomm, parent->st.comm, sizeof(r->pcomm));
+		else
+			xb_proc_comm(r->st.ppid, r->pcomm, sizeof(r->pcomm));
+	}
+	*out = rows;
+	*nout = n;
+	return 0;
+}
+
+static __u64 dropped_updates(struct why_bpf *skel)
+{
+	int ncpus = libbpf_num_possible_cpus();
+	struct xb_why_totals *t;
+	__u64 sum = 0;
+	__u32 key = 0;
+	int i;
+
+	if (ncpus <= 0)
+		return 0;
+	t = calloc(ncpus, sizeof(*t));
+	if (!t)
+		return 0;
+	if (!bpf_map_lookup_elem(bpf_map__fd(skel->maps.totals), &key, t))
+		for (i = 0; i < ncpus; i++)
+			sum += t[i].dropped;
+	free(t);
+	return sum;
+}
+
+static int report(struct why_bpf *skel, const struct opts *o, double elapsed,
+		  bool psi_ok, const __u64 *psi0, const __u64 *psi1,
+		  const struct rss_snap *r0, const struct rss_snap *r1)
+{
+	struct xb_why_input in = {
+		.window_s = elapsed,
+		.ncpus = sysconf(_SC_NPROCESSORS_ONLN),
+		.psi_ok = psi_ok,
+	};
+	struct xb_why_row *rows;
+	struct xb_verdict v;
+	size_t n;
+	__u64 lost;
+	int i, err;
+
+	err = collect(skel, r0, r1, &rows, &n);
+	if (err)
+		return err;
+	for (i = 0; psi_ok && i < XB_RES_NR; i++) {
+		double pct = (psi1[i] - psi0[i]) / (elapsed * 1e6) * 100;
+
+		in.psi_some_pct[i] = pct > 100 ? 100 : pct;
+	}
+	in.rows = rows;
+	in.nrows = n;
+	lost = dropped_updates(skel);
+	if (lost)
+		xb_err("warning: process table full, %llu updates lost",
+		       (unsigned long long)lost);
+
+	xb_verdict(&in, &v);
+	xb_why_print(o->out, &v, rows, n, o->top, psi_ok);
+	free(rows);
+	return 0;
+}
+
 int cmd_why(int argc, char **argv)
 {
 	struct opts o = { .duration = DEFAULT_SECONDS, .top = DEFAULT_TOP };
 	struct why_bpf *skel = NULL;
+	struct rss_snap rss0 = { 0 }, rss1 = { 0 };
+	__u64 psi0[XB_RES_NR], psi1[XB_RES_NR];
+	bool psi_ok;
 	double t0, elapsed;
 	int rc, err;
 
@@ -212,6 +412,11 @@ int cmd_why(int argc, char **argv)
 
 	fprintf(stderr, "Sampling the system for %.1f s ...\n", o.duration);
 
+	psi_ok = !o.no_psi && !xb_psi_read(psi0);
+	err = rss_scan(&rss0);
+	if (err)
+		goto proc_err;
+
 	/* open the window first: threads exiting during the snapshot count */
 	skel->bss->window_start_ns = mono_ns();
 	skel->bss->window_open = true;
@@ -230,13 +435,23 @@ int cmd_why(int argc, char **argv)
 	skel->bss->window_open = false;
 	if (err)
 		goto iter_err;
+	psi_ok = psi_ok && !xb_psi_read(psi1);
+	err = rss_scan(&rss1);
+	if (err)
+		goto proc_err;
 
 	fprintf(stderr, "Sampled %.2f s.\n", elapsed);
 	if (!skel->bss->have_runq)
 		xb_err("note: this kernel has no CONFIG_SCHED_INFO, CPU wait is not measured");
 	if (!skel->bss->have_io)
 		xb_err("note: this kernel has no CONFIG_TASK_IO_ACCOUNTING, disk bytes are not measured");
-	print_raw(skel, o.out);
+	if (o.raw) {
+		print_raw(skel, o.out);
+	} else {
+		err = report(skel, &o, elapsed, psi_ok, psi0, psi1, &rss0, &rss1);
+		if (err)
+			goto proc_err;
+	}
 	if (o.debug_maps) {
 		fprintf(stderr, "blocked entries: %d\n",
 			count_keys(bpf_map__fd(skel->maps.blocked)));
@@ -250,7 +465,13 @@ int cmd_why(int argc, char **argv)
 iter_err:
 	xb_err("cannot run the task iterator: %s", strerror(-err));
 	rc = XB_EXIT_ENV;
+	goto out;
+proc_err:
+	xb_err("cannot read /proc: %s", strerror(-err));
+	rc = XB_EXIT_ENV;
 out:
+	free(rss0.v);
+	free(rss1.v);
 	why_bpf__destroy(skel);
 	if (o.out_path && fclose(o.out) && !rc) {
 		xb_err("cannot write '%s': %s", o.out_path, strerror(errno));

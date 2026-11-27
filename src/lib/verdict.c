@@ -153,7 +153,9 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 	unsigned int nwait[XB_RES_NR] = { 0 };
 	char sz[2][32];
 	const struct xb_why_row *c;
+	bool pass[XB_RES_NR] = { false };
 	int res, best = -1;
+	long grower;
 	size_t i;
 
 	out->res = -1;
@@ -173,9 +175,10 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 
 	/* bottleneck: PSI and BPF agree; pick the strongest, ties in order */
 	for (res = 0; window_ns > 0 && res < XB_RES_NR; res++) {
-		if (load[res] < min_load(in, res))
-			continue;
-		if (in->psi_ok && in->psi_some_pct[res] < XB_PSI_SOME_MIN_PCT)
+		pass[res] = load[res] >= min_load(in, res) &&
+			    (!in->psi_ok ||
+			     in->psi_some_pct[res] >= XB_PSI_SOME_MIN_PCT);
+		if (!pass[res])
 			continue;
 		if (best < 0 ||
 		    (in->psi_ok ? in->psi_some_pct[res] > in->psi_some_pct[best]
@@ -186,6 +189,17 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 	if (best < 0) {
 		no_bottleneck(in, window_ns, &b);
 		return;
+	}
+	/*
+	 * Swapping shows up as I/O too (swap-in reads, uninterruptible
+	 * sleep) and can stall I/O more than reclaim does. If the process
+	 * waiting most for I/O is also stuck in reclaim, memory is the cause.
+	 */
+	if (best == XB_RES_IO && pass[XB_RES_MEM]) {
+		long w = top(in, score_dstate);
+
+		if (w >= 0 && in->rows[w].st.reclaim_ns)
+			best = XB_RES_MEM;
 	}
 	out->res = best;
 
@@ -227,19 +241,20 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 		put(&b, "Memory pressure: %u process%s stalled %.1f s in reclaim",
 		    nwait[best], plural(nwait[best]), total[best] / NS_PER_SEC);
 		put_psi(&b, in, best);
-		out->culprit = top(in, score_growth);
-		if (out->culprit >= 0) {
-			c = &in->rows[out->culprit];
+		out->culprit = top(in, score_reclaim);
+		c = &in->rows[out->culprit];
+		put(&b, "; most affected: ");
+		put_proc(&b, c);
+		put(&b, " stalled %.1f s", c->st.reclaim_ns / NS_PER_SEC);
+		grower = top(in, score_growth);
+		if (grower >= 0 &&
+		    in->rows[grower].rss_growth >= XB_RSS_GROWTH_MIN) {
+			out->culprit = grower;
+			c = &in->rows[grower];
 			put(&b, "; largest RSS growth ");
 			put_proc(&b, c);
 			put(&b, " %s", xb_fmt_growth(c->rss_growth, sz[0],
 						     sizeof(sz[0])));
-		} else {
-			out->culprit = top(in, score_reclaim);
-			c = &in->rows[out->culprit];
-			put(&b, "; most affected: ");
-			put_proc(&b, c);
-			put(&b, " stalled %.1f s", c->st.reclaim_ns / NS_PER_SEC);
 		}
 		break;
 	}
