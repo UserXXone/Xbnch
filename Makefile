@@ -104,7 +104,7 @@ test-integration: xbnch $(OUTPUT)/tests/sc_workload $(OUTPUT)/tests/why_workload
 # Ignored: PREFER_DEFINED_ATTRIBUTE_MACRO (kernel-internal macros do not exist
 # in user space) and VOLATILE (libbpf requires "const volatile" globals).
 CHECKPATCH_DIR := $(OUTPUT)/checkpatch
-CHECKPATCH_URL := https://raw.githubusercontent.com/torvalds/linux/master/scripts
+CHECKPATCH_URL := https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/scripts
 check:
 	@mkdir -p $(CHECKPATCH_DIR)
 	@for f in checkpatch.pl spelling.txt const_structs.checkpatch; do \
