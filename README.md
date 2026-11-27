@@ -213,6 +213,32 @@ pay more, but always far less than with strace. On this shared VM the
 numbers vary by a few percentage points between runs (`make` measured
 -0.1 % in an earlier run).
 
+### `xbnch why`
+
+What `xbnch why` costs while it samples (`sudo make bench-why`, see
+`bench/why_overhead.sh`; median of 5 runs, with and without xbnch why
+running in the background):
+
+```
+kernel:   6.8.0-41-generic, vmware VM
+cpu:      Intel(R) Xeon(R) Platinum 8168 CPU @ 2.70GHz, 3 CPUs, mitigations default
+
+WORKLOAD         BASE        WHY   SLOWDOWN  XBNCH-CPU    BPF-CPU
+make           12.132     11.681      -3.7%      0.00%      0.06%
+switch          5.007      5.283       5.5%      0.00%      2.46%
+```
+
+- `make`: building libbpf with `-j3`, a typical workload. The slowdown is
+  within the noise of this VM (negative here). XBNCH-CPU is the xbnch
+  process itself (below the 10 ms resolution of `/proc/<pid>/stat`),
+  BPF-CPU the run time of its BPF programs, both as a share of one CPU.
+- `switch`: two threads passing a byte back and forth over pipes, 200k
+  round trips, about 80k context switches per second: the worst case for
+  the `sched_switch` and `sched_wakeup` programs.
+
+CPU time, CPU wait and disk bytes cost nothing while sampling: they are
+read from kernel counters at the start and the end of the window.
+
 ## Design
 
 See [docs/superpowers/specs/2026-11-21-xbnch-design.md](docs/superpowers/specs/2026-11-21-xbnch-design.md)

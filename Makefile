@@ -34,7 +34,7 @@ SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
 TEST_SRCS := $(wildcard tests/unit/test_*.c)
 TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
 
-.PHONY: all test test-integration check bench clean
+.PHONY: all test test-integration check bench bench-why clean
 .SECONDARY:
 
 all: xbnch
@@ -122,6 +122,9 @@ $(OUTPUT)/bench/%: bench/%.c
 bench: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/bench/getppid_loop
 	@test -x bench/overhead.sh || { echo "no benchmark yet"; exit 0; }
 	bench/overhead.sh
+
+bench-why: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/tests/why_workload
+	bench/why_overhead.sh
 
 clean:
 	rm -rf $(OUTPUT) xbnch
