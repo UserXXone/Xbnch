@@ -17,6 +17,7 @@
 
 #define OPT_TOP		1000
 #define OPT_RAW		1001
+#define OPT_DEBUG_MAPS	1002
 #define DEFAULT_SECONDS	10.0
 #define DEFAULT_TOP	5
 #define POLL_MS		50
@@ -28,6 +29,7 @@ struct opts {
 	double duration;
 	int top;
 	bool raw;		/* hidden: plain numbers, for tests */
+	bool debug_maps;	/* hidden: print map sizes, for tests */
 	const char *out_path;
 	FILE *out;
 };
@@ -55,6 +57,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{ "help", no_argument, NULL, 'h' },
 		{ "top", required_argument, NULL, OPT_TOP },
 		{ "raw", no_argument, NULL, OPT_RAW },
+		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
 		{ NULL, 0, NULL, 0 },
 	};
 	char *end;
@@ -86,6 +89,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case OPT_RAW:
 			o->raw = true;
+			break;
+		case OPT_DEBUG_MAPS:
+			o->debug_maps = true;
 			break;
 		default:
 			usage(stderr);
@@ -121,6 +127,20 @@ static int run_iter(struct why_bpf *skel)
 		;
 	close(fd);
 	return n < 0 ? -errno : 0;
+}
+
+static int count_keys(int fd)
+{
+	__u32 key, next;
+	void *prev = NULL;
+	int n = 0;
+
+	while (!bpf_map_get_next_key(fd, prev, &next)) {
+		key = next;
+		prev = &key;
+		n++;
+	}
+	return n;
 }
 
 static int print_raw(struct why_bpf *skel, FILE *f)
@@ -217,6 +237,12 @@ int cmd_why(int argc, char **argv)
 	if (!skel->bss->have_io)
 		xb_err("note: this kernel has no CONFIG_TASK_IO_ACCOUNTING, disk bytes are not measured");
 	print_raw(skel, o.out);
+	if (o.debug_maps) {
+		fprintf(stderr, "blocked entries: %d\n",
+			count_keys(bpf_map__fd(skel->maps.blocked)));
+		fprintf(stderr, "reclaim entries: %d\n",
+			count_keys(bpf_map__fd(skel->maps.reclaim)));
+	}
 	fflush(o.out);
 	rc = xb_stop_sig ? 128 + xb_stop_sig : XB_EXIT_OK;
 	goto out;

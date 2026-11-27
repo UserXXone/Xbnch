@@ -92,6 +92,44 @@ v=$(raw $wpid $RD)
 check_range "O_DIRECT writer: MiB read" "$((${v:-0} >> 20))" 1 1000000
 check_eq "xbnch itself is not reported" "$(raw $xpid 1)" ""
 
+# --- uninterruptible sleep -----------------------------------------------------
+sample 4
+"$W" --io /var/tmp/xb-io.$$ --time 3 & wpid=$!
+wait $wpid
+wait $xpid
+v=$(raw $wpid $DSTATE)
+check_range "O_DIRECT writer: uninterruptible ms" "$((${v:-0} / MS))" 1000 4000
+
+# idle kernel threads (TASK_IDLE) must not count as waiting
+"$XBNCH" why --raw -d 2 > "$tmp/out" 2> "$tmp/err"
+v=$(awk 'NR > 1 { s += $5 } END { printf "%d", s / 1000000 }' "$tmp/out")
+check_range "idle system: total uninterruptible ms in 2 s" "$v" 0 1000
+
+# --- reclaim stalls, in a cgroup limited to 64 MiB --------------------------------
+if command -v systemd-run > /dev/null && [ -n "$(swapon --noheadings 2>/dev/null)" ]; then
+	sample 5
+	systemd-run --scope --quiet -p MemoryMax=64M "$W" --mem 256 --time 4 &
+	wpid=$!
+	wait $wpid
+	wait $xpid
+	v=$(raw $wpid $RECLAIM)
+	check_range "256 MiB in a 64 MiB cgroup: reclaim ms" "$((${v:-0} / MS))" 50 5000
+	check_eq "name refreshed after exec" "$(raw $wpid 2)" "why_workload"
+else
+	echo "SKIP  reclaim test: needs systemd-run and swap"
+fi
+
+# --- no per-thread entries left behind by threads that exit ----------------------
+"$XBNCH" why --raw --debug-maps -d 4 > /dev/null 2> "$tmp/err" &
+xpid=$!
+wait_for "$tmp/err" "Sampling" 10
+"$W" --threads 2000
+wait $xpid
+check_eq "blocked map empty afterwards" \
+	"$(sed -n 's/^blocked entries: //p' "$tmp/err")" "0"
+check_eq "reclaim map empty afterwards" \
+	"$(sed -n 's/^reclaim entries: //p' "$tmp/err")" "0"
+
 # --- errors ------------------------------------------------------------------
 "$XBNCH" why -d 0 > /dev/null 2> "$tmp/err"
 check_eq "-d 0 exit status" "$?" "1"

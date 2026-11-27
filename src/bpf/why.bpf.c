@@ -8,6 +8,10 @@
  * for them: a task iterator reads them at the start (phase 1, baseline)
  * and at the end (phase 2, delta) of the window, and threads that exit
  * in between are accounted at sched_process_exit.
+ *
+ * Two waits have no counter and are traced: uninterruptible sleep
+ * (sched_switch out in TASK_UNINTERRUPTIBLE until sched_wakeup) and
+ * reclaim stalls (mm_vmscan_{direct,memcg}_reclaim_begin/end).
  */
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
@@ -20,6 +24,16 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 #define PHASE_START	1
 #define PHASE_END	2
+
+/*
+ * task_struct::__state bits, stable since 5.14. TASK_IDLE is
+ * UNINTERRUPTIBLE | NOLOAD: idle kernel threads waiting for work, which
+ * must not count as waiting.
+ */
+#define XB_TASK_UNINTERRUPTIBLE	0x0002
+#define XB_TASK_NOLOAD		0x0400
+
+#define XB_MAX_WAITERS		65536
 
 const volatile __u32 self_tgid;	/* xbnch itself, never reported */
 
@@ -63,6 +77,22 @@ struct {
 	__type(value, struct xb_why_totals);
 } totals SEC(".maps");
 
+/* tid -> time it went to sleep uninterruptibly */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, XB_MAX_WAITERS);
+	__type(key, __u32);
+	__type(value, __u64);
+} blocked SEC(".maps");
+
+/* tid -> time it entered reclaim */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, XB_MAX_WAITERS);
+	__type(key, __u32);
+	__type(value, __u64);
+} reclaim SEC(".maps");
+
 static void read_counters(struct task_struct *t, struct snap *v)
 {
 	v->cpu = BPF_CORE_READ(t, se.sum_exec_runtime);
@@ -101,6 +131,63 @@ static struct xb_why_proc *proc_of(struct task_struct *t, __u32 tgid)
 	return p;
 }
 
+static struct xb_why_totals *get_totals(void)
+{
+	__u32 key = 0;
+
+	return bpf_map_lookup_elem(&totals, &key);
+}
+
+/*
+ * Close a wait of @t that started at the time stored in @map (if any):
+ * only the part inside the window counts. Returns the waited ns.
+ */
+static __u64 end_wait(void *map, struct task_struct *t, __u64 now)
+{
+	__u32 tid = BPF_CORE_READ(t, pid);
+	__u64 *ts, from;
+
+	ts = bpf_map_lookup_elem(map, &tid);
+	if (!ts)
+		return 0;
+	from = *ts > window_start_ns ? *ts : window_start_ns;
+	bpf_map_delete_elem(map, &tid);
+	return delta(now, from);
+}
+
+static void add_dstate(struct task_struct *t, __u64 ns)
+{
+	struct xb_why_totals *tot = get_totals();
+	struct xb_why_proc *p;
+
+	if (!ns)
+		return;
+	if (tot)
+		tot->dstate_ns += ns;
+	p = proc_of(t, BPF_CORE_READ(t, tgid));
+	if (p)
+		__sync_fetch_and_add(&p->dstate_ns, ns);
+}
+
+static void add_reclaim(struct task_struct *t, __u64 ns)
+{
+	struct xb_why_totals *tot = get_totals();
+	struct xb_why_proc *p;
+
+	if (!ns)
+		return;
+	if (tot)
+		tot->reclaim_ns += ns;
+	p = proc_of(t, BPF_CORE_READ(t, tgid));
+	if (p)
+		__sync_fetch_and_add(&p->reclaim_ns, ns);
+}
+
+static bool ignored(struct task_struct *t)
+{
+	return !BPF_CORE_READ(t, pid) || BPF_CORE_READ(t, tgid) == self_tgid;
+}
+
 /* Add what @t used since its baseline (or since it started) to its process. */
 static void account(struct task_struct *t)
 {
@@ -108,7 +195,7 @@ static void account(struct task_struct *t)
 	struct xb_why_proc *p;
 	struct snap *s, now = {};
 
-	if (!BPF_CORE_READ(t, pid) || tgid == self_tgid)
+	if (ignored(t))
 		return;
 	s = bpf_task_storage_get(&snaps, t, NULL,
 				 BPF_LOCAL_STORAGE_GET_F_CREATE);
@@ -125,6 +212,9 @@ static void account(struct task_struct *t)
 	p = proc_of(t, tgid);
 	if (!p)
 		return;
+	/* the entry may predate an exec or a reparenting: refresh */
+	BPF_CORE_READ_STR_INTO(&p->comm, t, group_leader, comm);
+	p->ppid = BPF_CORE_READ(t, real_parent, tgid);
 	__sync_fetch_and_add(&p->cpu_ns, delta(now.cpu, s->cpu));
 	__sync_fetch_and_add(&p->runq_ns, delta(now.runq, s->runq));
 	__sync_fetch_and_add(&p->read_bytes, delta(now.rb, s->rb));
@@ -140,7 +230,14 @@ int snapshot(struct bpf_iter__task *ctx)
 	if (!t)
 		return 0;
 	if (phase == PHASE_END) {
+		__u64 now = bpf_ktime_get_ns();
+
 		account(t);
+		/* still waiting at the end: count the part inside the window */
+		if (!ignored(t)) {
+			add_dstate(t, end_wait(&blocked, t, now));
+			add_reclaim(t, end_wait(&reclaim, t, now));
+		}
 		return 0;
 	}
 	if (phase != PHASE_START)
@@ -160,7 +257,89 @@ int snapshot(struct bpf_iter__task *ctx)
 SEC("tp_btf/sched_process_exit")
 int BPF_PROG(handle_exit, struct task_struct *p)
 {
+	__u32 tid = BPF_CORE_READ(p, pid);
+
 	if (window_open)
 		account(p);
+	bpf_map_delete_elem(&blocked, &tid);
+	bpf_map_delete_elem(&reclaim, &tid);
 	return 0;
+}
+
+/* The prev_state argument only exists since 5.18; read __state instead. */
+SEC("tp_btf/sched_switch")
+int BPF_PROG(handle_switch, bool preempt, struct task_struct *prev,
+	     struct task_struct *next)
+{
+	unsigned int state;
+	__u64 now;
+	__u32 tid;
+
+	if (!window_open)
+		return 0;
+	state = BPF_CORE_READ(prev, __state);
+	if (!(state & XB_TASK_UNINTERRUPTIBLE) || (state & XB_TASK_NOLOAD))
+		return 0;
+	if (ignored(prev))
+		return 0;
+	tid = BPF_CORE_READ(prev, pid);
+	now = bpf_ktime_get_ns();
+	bpf_map_update_elem(&blocked, &tid, &now, BPF_ANY);
+	return 0;
+}
+
+SEC("tp_btf/sched_wakeup")
+int BPF_PROG(handle_wakeup, struct task_struct *p)
+{
+	if (window_open)
+		add_dstate(p, end_wait(&blocked, p, bpf_ktime_get_ns()));
+	return 0;
+}
+
+static int reclaim_begin(void)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	__u32 tid;
+	__u64 now;
+
+	if (!window_open || ignored(t))
+		return 0;
+	tid = BPF_CORE_READ(t, pid);
+	now = bpf_ktime_get_ns();
+	bpf_map_update_elem(&reclaim, &tid, &now, BPF_ANY);
+	return 0;
+}
+
+static int reclaim_end(void)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+
+	if (window_open)
+		add_reclaim(t, end_wait(&reclaim, t, bpf_ktime_get_ns()));
+	return 0;
+}
+
+SEC("tp_btf/mm_vmscan_direct_reclaim_begin")
+int BPF_PROG(direct_begin)
+{
+	return reclaim_begin();
+}
+
+SEC("tp_btf/mm_vmscan_direct_reclaim_end")
+int BPF_PROG(direct_end)
+{
+	return reclaim_end();
+}
+
+/* reclaim caused by a cgroup's memory.max: no direct reclaim event fires */
+SEC("tp_btf/mm_vmscan_memcg_reclaim_begin")
+int BPF_PROG(memcg_begin)
+{
+	return reclaim_begin();
+}
+
+SEC("tp_btf/mm_vmscan_memcg_reclaim_end")
+int BPF_PROG(memcg_end)
+{
+	return reclaim_end();
 }
