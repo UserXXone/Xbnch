@@ -92,9 +92,13 @@ $(OUTPUT)/tests/sc_workload: tests/integration/sc_workload.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -pthread -o $@ $<
 
-test-integration: xbnch $(OUTPUT)/tests/sc_workload
-	@test -x tests/integration/run.sh || { echo "no integration tests yet"; exit 0; }
+$(OUTPUT)/tests/why_workload: tests/integration/why_workload.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -pthread -o $@ $<
+
+test-integration: xbnch $(OUTPUT)/tests/sc_workload $(OUTPUT)/tests/why_workload
 	tests/integration/run.sh
+	tests/integration/why.sh
 
 # checkpatch.pl is fetched into build/checkpatch/ on first use.
 # Ignored: PREFER_DEFINED_ATTRIBUTE_MACRO (kernel-internal macros do not exist

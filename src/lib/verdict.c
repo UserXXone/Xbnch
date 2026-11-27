@@ -80,11 +80,6 @@ static __s64 score_growth(const struct xb_why_row *r)
 	return r->rss_growth;
 }
 
-static __s64 score_runq(const struct xb_why_row *r)
-{
-	return r->st.runq_ns;
-}
-
 static __s64 score_dstate(const struct xb_why_row *r)
 {
 	return r->st.dstate_ns;

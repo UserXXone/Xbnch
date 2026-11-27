@@ -64,13 +64,6 @@ struct opts {
 	FILE *out;		/* where the results go */
 };
 
-static volatile sig_atomic_t stop_sig;
-
-static void on_signal(int sig)
-{
-	stop_sig = sig;
-}
-
 static void usage(FILE *f)
 {
 	fprintf(f,
@@ -97,19 +90,6 @@ static void usage(FILE *f)
 		"\n"
 		"With a COMMAND, children are always traced. Tracing ends when the\n"
 		"target exits, the duration is over, or on Ctrl+C.\n");
-}
-
-static int parse_seconds(const char *s, double *out)
-{
-	char *end;
-	double v = strtod(s, &end);
-
-	if (*s == '\0' || *end != '\0' || v <= 0) {
-		xb_err("invalid number of seconds: '%s'", s);
-		return XB_EXIT_USAGE;
-	}
-	*out = v;
-	return XB_EXIT_OK;
 }
 
 static int set_mode(struct opts *o, enum mode m)
@@ -159,10 +139,10 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			o->follow = true;
 			break;
 		case 'd':
-			rc = parse_seconds(optarg, &o->duration);
+			rc = xb_parse_seconds(optarg, &o->duration);
 			break;
 		case 'i':
-			rc = parse_seconds(optarg, &o->interval);
+			rc = xb_parse_seconds(optarg, &o->interval);
 			break;
 		case 't':
 			o->per_thread = true;
@@ -226,29 +206,6 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		return XB_EXIT_USAGE;
 	}
 	return XB_EXIT_OK;
-}
-
-static int libbpf_print(enum libbpf_print_level level, const char *fmt,
-			va_list args)
-{
-	if (level != LIBBPF_WARN)
-		return 0;
-	return vfprintf(stderr, fmt, args);
-}
-
-static double now_sec(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec + ts.tv_nsec / 1e9;
-}
-
-static void sleep_ms(int ms)
-{
-	struct timespec ts = { 0, ms * 1000L * 1000L };
-
-	nanosleep(&ts, NULL);
 }
 
 /* True if @pid exists and is not a zombie. */
@@ -433,7 +390,7 @@ static pid_t spawn(const char *path, char **cmd, const struct run_as *as,
  */
 static void stop_child(pid_t pid)
 {
-	double t = now_sec(), dt;
+	double t = xb_now_sec(), dt;
 	bool termed = false;
 	pid_t r;
 
@@ -441,14 +398,14 @@ static void stop_child(pid_t pid)
 		r = waitpid(pid, NULL, WNOHANG);
 		if (r == pid || (r < 0 && errno != EINTR))
 			return;
-		dt = now_sec() - t;
+		dt = xb_now_sec() - t;
 		if (dt > 3)
 			kill(pid, SIGKILL);
 		else if (dt > 0.2 && !termed) {
 			kill(pid, SIGTERM);
 			termed = true;
 		}
-		sleep_ms(POLL_MS);
+		xb_sleep_ms(POLL_MS);
 	}
 }
 
@@ -612,15 +569,6 @@ static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
 	return 0;
 }
 
-static void install_handlers(void)
-{
-	struct sigaction sa = { .sa_handler = on_signal };
-
-	sigemptyset(&sa.sa_mask);
-	sigaction(SIGINT, &sa, NULL);
-	sigaction(SIGTERM, &sa, NULL);
-}
-
 int cmd_syscalls(int argc, char **argv)
 {
 	struct opts o = { .hist_nr = -1 };
@@ -667,8 +615,8 @@ int cmd_syscalls(int argc, char **argv)
 		}
 	}
 
-	libbpf_set_print(libbpf_print);
-	install_handlers();
+	libbpf_set_print(xb_libbpf_print);
+	xb_install_stop_handlers();
 
 	skel = syscalls_bpf__open();
 	if (!skel) {
@@ -718,7 +666,7 @@ int cmd_syscalls(int argc, char **argv)
 		goto out;
 	}
 
-	t0 = now_sec();
+	t0 = xb_now_sec();
 	next_report = t0 + o.interval;
 
 	if (o.mode == MODE_CMD) {
@@ -740,7 +688,7 @@ int cmd_syscalls(int argc, char **argv)
 	}
 
 	just_reported = false;
-	while (!stop_sig) {
+	while (!xb_stop_sig) {
 		double now;
 
 		just_reported = false;
@@ -755,7 +703,7 @@ int cmd_syscalls(int argc, char **argv)
 			break;
 		}
 
-		now = now_sec();
+		now = xb_now_sec();
 		if (o.interval && now >= next_report) {
 			if (report(skel, &o, true, &nreports)) {
 				rc = XB_EXIT_ENV;
@@ -766,9 +714,9 @@ int cmd_syscalls(int argc, char **argv)
 		}
 		if (o.duration && now - t0 >= o.duration)
 			break;
-		sleep_ms(POLL_MS);
+		xb_sleep_ms(POLL_MS);
 	}
-	t1 = now_sec();
+	t1 = xb_now_sec();
 
 	fprintf(stderr, "Traced %s for %.2f s.\n",
 		o.mode == MODE_CMD ? o.cmd[0] :
@@ -792,7 +740,7 @@ int cmd_syscalls(int argc, char **argv)
 
 	if (o.mode == MODE_CMD && !child_done)
 		stop_child(pid);
-	rc = stop_sig ? 128 + stop_sig : XB_EXIT_OK;
+	rc = xb_stop_sig ? 128 + xb_stop_sig : XB_EXIT_OK;
 out:
 	syscalls_bpf__destroy(skel);
 	if (o.out_path && fclose(o.out) && !rc) {
