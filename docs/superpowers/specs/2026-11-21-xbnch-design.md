@@ -415,3 +415,16 @@ itiraz edebilir.
         de disk okuması ve kesintisiz uyku üretiyor (634 MB `read_bytes`),
         bu yüzden Görev 7 bellek senaryosunun "I/O" değil "bellek" hükmü
         aldığını ayrıca test eder.
+    - **Uygulama sırasında değişenler (2026-11-27, Görev 5-7):**
+      - Bellek hükmünde reclaim'de en çok takılan süreç her zaman adıyla
+        yazılır. RSS büyümesi sadece 64 MiB ve üstündeyse eklenir. Sebep:
+        cgroup sınırındaki süreç büyüyemiyor, ilk kural 1,5 MiB büyüyen
+        bir kabuğu suçladı (anti-hedef: yanlış suçlama).
+      - Swap yaparken PSI io, PSI memory'yi geçebiliyor (64 MiB cgroup'ta
+        512 MiB: io %41-45, memory %18-21). Bellek de eşiği geçmişse ve
+        en çok IO bekleyen süreç reclaim'de de takılıyorsa hüküm bellek.
+      - Süreç adı ve ebeveyni hesap anında yenilenir: pencere içinde
+        `exec` yapan süreç eski adıyla görünüyordu.
+      - Tek bir süreçle bellek PSI'ı test VM'inde %10-24, eşiğe yakın; bu
+        yüzden bellek entegrasyon testi en fazla 3 deneme yapar. Kurallar
+        birim testleriyle kesin olarak test edilir.

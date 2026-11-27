@@ -6,8 +6,10 @@ two questions with a single binary and low overhead:
 
 - `xbnch syscalls`: which system calls does a program make, how often, and
   how long do they take? (like `strace -c`, without slowing the target down
-  as much). Works, see [Usage](#usage) and [Overhead](#overhead).
-- `xbnch why`: why is this system slow? *Planned.*
+  as much). Works, see [`xbnch syscalls`](#xbnch-syscalls) and [Overhead](#overhead).
+- `xbnch why`: why is this system slow? Samples the whole system for a few
+  seconds and names the bottleneck (CPU, I/O or memory) and the process
+  most likely behind it, with the numbers. Works, see [`xbnch why`](#xbnch-why).
 
 Status: early development, nothing is released yet.
 
@@ -38,7 +40,7 @@ sudo apt install clang llvm make libelf-dev zlib1g-dev bpftool
 
 (on Ubuntu the package providing `bpftool` is `linux-tools-generic`.)
 
-## Usage
+## `xbnch syscalls`
 
 Run a command and see what it spends its system call time on. With a
 command, the table goes to stderr so it does not mix with the command's own
@@ -92,6 +94,96 @@ openat                     901        12         1.571       1.743      14.048
 Other options: `-a` traces the whole system, `-f` follows the children of
 `-p PID`, `-i SECONDS` prints a table every interval, `-t` breaks the results
 down per thread. See `xbnch syscalls --help`.
+
+## `xbnch why`
+
+Sample the system (10 s by default) and get a one-line verdict backed by
+two tables: who waited (for a CPU, in uninterruptible sleep, in memory
+reclaim) and who used the most (CPU time, disk bytes, RSS growth).
+
+Six busy threads on a 3-CPU machine (the test load generator
+`build/tests/why_workload --cpu 6`):
+
+```
+$ sudo xbnch why -d 5 --top 3
+Sampling the system for 5.0 s ...
+Sampled 5.03 s.
+VERDICT: CPU contention: 'why_workload' (pid 423351, parent 'bash' pid 423349) used 2.9 of 3 CPUs; 26 processes waited 18.2 s for a CPU (PSI cpu 97%).
+
+WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM
+why_workload      423351    15.59 s     0.00 s     0.00 s
+claude              9123     2.60 s     0.00 s     0.00 s
+kworker/u8:4      404120     0.01 s     0.00 s     0.00 s
+
+CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH
+why_workload      423351    14.49 s        0 B        0 B         0 B
+claude              9123     0.54 s        0 B    8.0 KiB    -4.6 MiB
+sshd              423360     0.02 s        0 B        0 B    +9.6 MiB
+```
+
+Synchronous direct writes (`why_workload --io FILE`):
+
+```
+$ sudo xbnch why -d 5 --top 3
+Sampling the system for 5.0 s ...
+Sampled 5.02 s.
+VERDICT: I/O wait: 2 processes spent 3.4 s in uninterruptible sleep (PSI io 49%); top disk user 'why_workload' (pid 423363, parent 'bash' pid 423349) read 161.4 MiB, wrote 161.4 MiB.
+
+WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM
+why_workload      423363     0.02 s     3.44 s     0.00 s
+rcu_preempt           17     0.01 s     0.00 s     0.00 s
+claude              9123     0.01 s     0.00 s     0.00 s
+
+CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH
+why_workload      423363     1.54 s  161.4 MiB  161.4 MiB         0 B
+systemd-journal    63205     0.00 s        0 B  124.0 KiB         0 B
+jbd2/dm-0-8          378     0.00 s        0 B   24.0 KiB         0 B
+```
+
+Ctrl+C ends the window early. `--top N` sets the rows per table, `-o FILE`
+writes the report to a file.
+
+### How the verdict is made
+
+A resource is called a bottleneck only if two independent measurements
+agree: the kernel's pressure stall information (PSI, `/proc/pressure/*`,
+over the window) and the waits xbnch measured per process. If no resource
+passes, the verdict is `No significant bottleneck found`.
+
+| Resource | PSI "some" | Measured waiting, average tasks |
+|---|---|---|
+| CPU | >= 10 % | >= 0.5 (time runnable but not running) |
+| I/O | >= 10 % | >= 0.5 (time in uninterruptible sleep) |
+| Memory | >= 10 % | >= 0.1 (time in reclaim; only part of a memory stall) |
+| any, without PSI | not used | >= 1.0 |
+
+The resource with the highest PSI wins. Swapping also shows up as I/O, so
+if the process waiting most for I/O is also stuck in reclaim, the verdict
+is memory. The process named is the top CPU user (CPU), the top disk user
+(I/O, else the top waiter), or the process stalled longest in reclaim
+(memory), plus the largest RSS growth if it is at least 64 MiB. The
+thresholds are in `src/lib/verdict.h`.
+
+### How it measures
+
+- CPU time, CPU wait and disk bytes come from counters the kernel already
+  keeps per thread (`sum_exec_runtime`, `sched_info.run_delay`, `ioac`),
+  read by a BPF task iterator at the start and the end of the window; a
+  thread that exits in between is counted when it exits. Nothing runs on
+  the scheduler hot path for these.
+- Uninterruptible sleep is traced from `sched_switch` to `sched_wakeup`,
+  reclaim stalls from `mm_vmscan_{direct,memcg}_reclaim_begin/end`.
+
+### Known limits
+
+- Uninterruptible sleep is usually disk I/O, but not always (NFS, some
+  locks); the `IO-WAIT` column is all uninterruptible sleep.
+- RSS growth is shown only for processes alive at the end of the window.
+- CPU wait needs `CONFIG_SCHED_INFO` and disk bytes
+  `CONFIG_TASK_IO_ACCOUNTING`; both are on in the usual distribution
+  kernels, xbnch prints a note otherwise.
+- The process table holds 32768 processes; beyond that a warning is
+  printed.
 
 ## Overhead
 
