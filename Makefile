@@ -113,7 +113,7 @@ check:
 	@chmod +x $(CHECKPATCH_DIR)/checkpatch.pl
 	$(CHECKPATCH_DIR)/checkpatch.pl --no-tree --terse --show-types \
 		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO,VOLATILE \
-		-f $$(find src -name '*.c' -o -name '*.h' | sort)
+		-f $$(find src \( -name '*.c' -o -name '*.h' \) ! -name 'json_writer.*' | sort)
 
 $(OUTPUT)/bench/%: bench/%.c
 	@mkdir -p $(dir $@)

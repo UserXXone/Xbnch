@@ -54,6 +54,26 @@ static int cmp_consuming(const void *pa, const void *pb, void *arg)
 	return c ? c : CMP(a->pid, b->pid);
 }
 
+bool xb_why_row_waits(const struct xb_why_row *r)
+{
+	return wait_total(r) != 0;
+}
+
+bool xb_why_row_consumes(const struct xb_why_row *r)
+{
+	return consumes(r);
+}
+
+void xb_why_sort_waiting(struct xb_why_row *rows, size_t n)
+{
+	qsort(rows, n, sizeof(*rows), cmp_waiting);
+}
+
+void xb_why_sort_consuming(struct xb_why_row *rows, size_t n, int res)
+{
+	qsort_r(rows, n, sizeof(*rows), cmp_consuming, &res);
+}
+
 static double secs(__u64 ns)
 {
 	return ns / NS_PER_SEC;
@@ -69,7 +89,7 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 	if (!psi_ok)
 		fprintf(f, "PSI unavailable: verdict based on BPF data only\n");
 
-	qsort(rows, n, sizeof(*rows), cmp_waiting);
+	xb_why_sort_waiting(rows, n);
 	fprintf(f, "\n%-18s%6s%11s%11s%11s\n", "WAITING", "PID", "CPU-WAIT",
 		"IO-WAIT", "RECLAIM");
 	for (i = 0, shown = 0; i < n && (!top || shown < (size_t)top); i++) {
@@ -85,7 +105,7 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		shown++;
 	}
 
-	qsort_r(rows, n, sizeof(*rows), cmp_consuming, &(int){ v->res });
+	xb_why_sort_consuming(rows, n, v->res);
 	fprintf(f, "\n%-18s%6s%11s%11s%11s%12s\n", "CONSUMING", "PID",
 		"CPU-TIME", "DISK-RD", "DISK-WR", "RSS-GROWTH");
 	for (i = 0, shown = 0; i < n && (!top || shown < (size_t)top); i++) {
