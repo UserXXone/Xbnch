@@ -69,7 +69,7 @@ jobs:
             echo "no /dev/kvm: TCG"
           fi
       - name: Build xbnch
-        run: make CC=clang && make CC=clang build/tests/why_workload
+        run: make CC=clang && make CC=clang "$PWD/build/tests/why_workload"
       - name: Smoke tests in the VM
         run: |
           start=$(date +%s)
