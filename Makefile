@@ -5,12 +5,17 @@
 #   make test             unit tests (no root needed)
 #   make test-integration BPF integration tests (root needed)
 #   make check            checkpatch.pl on src/
+#   make install          install into $(DESTDIR)$(PREFIX) (default /usr/local)
+#   make uninstall        remove what install put there
 #   make clean
 
 CC      ?= cc
 CLANG   ?= clang
 BPFTOOL ?= bpftool
 ARCH    := x86
+
+PREFIX  ?= /usr/local
+DESTDIR ?=
 
 OUTPUT  := $(CURDIR)/build
 LIBBPF_SRC := $(CURDIR)/libbpf/src
@@ -34,7 +39,7 @@ SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
 TEST_SRCS := $(wildcard tests/unit/test_*.c)
 TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
 
-.PHONY: all test test-integration check bench bench-why clean
+.PHONY: all test test-integration check bench bench-why clean install uninstall
 .SECONDARY:
 
 all: xbnch
@@ -125,6 +130,13 @@ bench: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/bench/getppid_loop
 
 bench-why: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/tests/why_workload
 	bench/why_overhead.sh
+
+install: xbnch
+	install -D -m 0755 xbnch $(DESTDIR)$(PREFIX)/sbin/xbnch
+	install -D -m 0644 docs/xbnch.8 $(DESTDIR)$(PREFIX)/share/man/man8/xbnch.8
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/sbin/xbnch $(DESTDIR)$(PREFIX)/share/man/man8/xbnch.8
 
 clean:
 	rm -rf $(OUTPUT) xbnch

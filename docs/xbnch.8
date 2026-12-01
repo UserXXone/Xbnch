@@ -1,0 +1,190 @@
+.\" SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+.TH XBNCH 8 "December 2026" "xbnch 0.1.0" "System Administration"
+.SH NAME
+xbnch \- eBPF based diagnosis of a running Linux system
+.SH SYNOPSIS
+.B xbnch syscalls
+.RI [ OPTIONS ]
+.B \-p
+.I PID
+.br
+.B xbnch syscalls
+.RI [ OPTIONS ]
+.B \-a
+.br
+.B xbnch syscalls
+.RI [ OPTIONS ]
+.B \-\-
+.I COMMAND
+.RI [ ARGS ...]
+.br
+.B xbnch why
+.RB [ \-d
+.IR SECONDS ]
+.RB [ \-\-top
+.IR N ]
+.RB [ \-\-json ]
+.RB [ \-o
+.IR FILE ]
+.br
+.B xbnch \-\-version
+|
+.B \-\-help
+.SH DESCRIPTION
+.B xbnch
+answers two questions with one binary and little overhead. Its eBPF
+programs are loaded into the kernel with CO-RE, so no kernel headers and no
+compiler are needed at run time.
+.PP
+.B xbnch syscalls
+reports, per system call, the number of calls, the number of errors and the
+latency, like
+.BR "strace \-c" (1)
+but without stopping the target at every call.
+.PP
+.B xbnch why
+samples the whole system for a window and says why it is slow: which
+processes waited for a CPU, for the disk or for memory, which ones used the
+most, and, when a resource is a bottleneck, a one line verdict that names it
+and the process most likely behind it. The verdict always quotes the numbers
+it is based on. A resource is called a bottleneck only if the pressure stall
+information (PSI) and the per process waits measured with eBPF agree.
+.SH SYSCALLS OPTIONS
+.TP
+.BI \-p " PID"
+Trace one process (all its threads).
+.TP
+.B \-f
+With
+.BR \-p :
+also trace the children it creates.
+.TP
+.B \-a
+Trace the whole system. xbnch itself is not counted.
+.TP
+.BI \-d " SECONDS"
+Stop after
+.I SECONDS
+(with
+.B \-p
+or
+.BR \-a ).
+.TP
+.BI \-i " SECONDS"
+Print and reset the table every
+.I SECONDS.
+.TP
+.B \-t
+Break the results down per thread.
+.TP
+.BI \-u " USER"
+Run the command as
+.I USER
+(default: the user who called
+.BR sudo (8),
+else root).
+.TP
+.BI \-o " FILE"
+Write the results to
+.IR FILE .
+.TP
+.BI \-\-top " N"
+Show only the
+.I N
+syscalls with the most total time.
+.TP
+.BI \-\-hist " NAME"
+Also print the latency histogram of syscall
+.IR NAME .
+.TP
+.B \-\-json
+Write the results as JSON, see
+.BR JSON .
+.PP
+With a
+.IR COMMAND ,
+its children are always traced, and tracing ends when it exits, on
+.B Ctrl+C
+or when the command ends. The table goes to standard error so that it does
+not mix with the command's output; with
+.B \-\-json
+the document goes to standard output after the command has ended.
+.SH WHY OPTIONS
+.TP
+.BI \-d " SECONDS"
+Sampling window (default: 10).
+.TP
+.BI \-\-top " N"
+Rows per table (default: 5).
+.TP
+.B \-\-json
+Write the report as JSON.
+.TP
+.BI \-o " FILE"
+Write the report to
+.IR FILE .
+.PP
+.B Ctrl+C
+ends the window early and reports what was sampled.
+.SH JSON
+.B \-\-json
+prints schema 1 documents: numbers in nanoseconds and bytes, one document,
+or with
+.B \-i
+one per line. The members are listed in
+.I docs/json.md
+of the source tree.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Wrong usage: bad option or argument, no such process, unwritable output file.
+.TP
+.B 2
+The environment does not allow it: not root, no BTF, or the BPF programs
+cannot be loaded.
+.TP
+.B 127
+The command could not be run.
+.TP
+.BR 128 + n
+Ended by signal
+.IR n ,
+for example 130 for
+.BR Ctrl+C .
+.SH FILES
+.TP
+.I /sys/kernel/btf/vmlinux
+Kernel type information, required.
+.TP
+.I /proc/pressure/{cpu,io,memory}
+Pressure stall information used by
+.BR "xbnch why" .
+Without it the verdict rests on the eBPF data alone and says so.
+.SH REQUIREMENTS
+Linux 5.15 or newer with
+.BR CONFIG_DEBUG_INFO_BTF=y .
+Root privileges.
+.SH EXAMPLES
+Where does
+.BR tar (1)
+spend its system call time?
+.PP
+.RS
+.nf
+xbnch syscalls \-\-top 8 \-\- tar \-cf /dev/null /usr/include
+.fi
+.RE
+.PP
+Why is the machine slow right now?
+.PP
+.RS
+.nf
+xbnch why \-d 5
+.fi
+.RE
+.SH SEE ALSO
+.BR strace (1),
+.BR bpftool (8)
