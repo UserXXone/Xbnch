@@ -7,6 +7,7 @@
 #   make check            checkpatch.pl on src/
 #   make install          install into $(DESTDIR)$(PREFIX) (default /usr/local)
 #   make uninstall        remove what install put there
+#   make deb              build/xbnch_VERSION_ARCH.deb
 #   make clean
 
 CC      ?= cc
@@ -39,7 +40,7 @@ SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
 TEST_SRCS := $(wildcard tests/unit/test_*.c)
 TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
 
-.PHONY: all test test-integration check bench bench-why clean install uninstall
+.PHONY: all test test-integration check bench bench-why clean install uninstall deb
 .SECONDARY:
 
 all: xbnch
@@ -134,6 +135,12 @@ bench-why: xbnch $(OUTPUT)/bench/timeit $(OUTPUT)/tests/why_workload
 install: xbnch
 	install -D -m 0755 xbnch $(DESTDIR)$(PREFIX)/sbin/xbnch
 	install -D -m 0644 docs/xbnch.8 $(DESTDIR)$(PREFIX)/share/man/man8/xbnch.8
+
+# Debian package into build/; the version comes from src/common.h.
+XBNCH_VERSION := $(shell sed -n 's/^\#define XBNCH_VERSION "\(.*\)"/\1/p' src/common.h)
+
+deb: xbnch
+	scripts/mkdeb.sh $(XBNCH_VERSION)
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/sbin/xbnch $(DESTDIR)$(PREFIX)/share/man/man8/xbnch.8
