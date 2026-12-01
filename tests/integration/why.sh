@@ -209,6 +209,34 @@ check_range "Ctrl+C: window length in s" "${v:-99}" 1 3
 check_eq "-o: report in FILE" "$(grep -c '^VERDICT: ' "$tmp/res")" "1"
 check_eq "-o: stdout empty" "$(wc -c < "$tmp/out")" "0"
 
+# --- --json ------------------------------------------------------------------
+"$W" --cpu $((ncpu * 2)) --time 6 & wpid=$!
+sleep 1
+"$XBNCH" why -d 3 --json > "$tmp/out" 2> "$tmp/err"
+check_eq "--json: exit status" "$?" "0"
+wait $wpid
+check_eq "--json: schema, command, verdict resource" \
+	"$(jq -r '[.schema, .command, .verdict.resource] | join(" ")' "$tmp/out")" "1 why cpu"
+check_eq "--json: culprit is the busy process" \
+	"$(jq '.verdict.culprit.pid' "$tmp/out")" "$wpid"
+check_eq "--json: verdict text as in the text report" \
+	"$(jq -r '.verdict.text | startswith("CPU contention: ")' "$tmp/out")" "true"
+check_eq "--json: PSI present" "$(jq '.psi.available and (.psi.some_pct.cpu > 10)' "$tmp/out")" "true"
+check_eq "--json: the busy process is listed" \
+	"$(jq --argjson p "$wpid" '[.processes[].pid] | index($p) != null' "$tmp/out")" "true"
+check_eq "--json: window length" \
+	"$(jq '.duration_ns > 2900000000 and .duration_ns < 4500000000' "$tmp/out")" "true"
+check_eq "--json: no text on stdout" "$(grep -c '^VERDICT' "$tmp/out")" "0"
+
+"$XBNCH" why --no-psi -d 2 --json > "$tmp/out" 2> "$tmp/err"
+check_eq "--json --no-psi: psi unavailable, no percentages" \
+	"$(jq -c '.psi' "$tmp/out")" '{"available":false}'
+
+"$XBNCH" why -d 2 --top 2 --json -o "$tmp/res" > "$tmp/out" 2> "$tmp/err"
+check_eq "--json -o: stdout empty" "$(wc -c < "$tmp/out")" "0"
+check_eq "--json --top 2: at most 4 processes" \
+	"$(jq '.processes | length <= 4' "$tmp/res")" "true"
+
 # --- errors ------------------------------------------------------------------
 "$XBNCH" why -d 0 > /dev/null 2> "$tmp/err"
 check_eq "-d 0 exit status" "$?" "1"

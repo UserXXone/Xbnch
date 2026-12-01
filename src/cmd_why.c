@@ -15,6 +15,7 @@
 
 #include "common.h"
 #include "bpf/why.h"
+#include "lib/jsonout.h"
 #include "lib/proc.h"
 #include "lib/psi.h"
 #include "lib/verdict.h"
@@ -25,6 +26,7 @@
 #define OPT_RAW		1001
 #define OPT_DEBUG_MAPS	1002
 #define OPT_NO_PSI	1003
+#define OPT_JSON	1004
 #define DEFAULT_SECONDS	10.0
 #define DEFAULT_TOP	5
 #define POLL_MS		50
@@ -38,6 +40,7 @@ struct opts {
 	bool raw;		/* hidden: plain numbers, for tests */
 	bool debug_maps;	/* hidden: print map sizes, for tests */
 	bool no_psi;		/* hidden: act as if PSI were missing */
+	bool json;		/* --json */
 	const char *out_path;
 	FILE *out;
 };
@@ -45,7 +48,7 @@ struct opts {
 static void usage(FILE *f)
 {
 	fprintf(f,
-		"Usage: xbnch why [-d SECONDS] [--top N] [-o FILE]\n"
+		"Usage: xbnch why [-d SECONDS] [--top N] [--json] [-o FILE]\n"
 		"\n"
 		"Sample the whole system and report which processes waited for\n"
 		"a CPU, for I/O or for memory, and which ones used the most.\n"
@@ -53,6 +56,7 @@ static void usage(FILE *f)
 		"Options:\n"
 		"  -d SECONDS   sampling window (default: 10)\n"
 		"  --top N      rows per table (default: 5)\n"
+		"  --json       write the report as JSON (docs/json.md)\n"
 		"  -o FILE      write the report to FILE\n"
 		"  -h, --help   show this help\n"
 		"\n"
@@ -67,6 +71,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{ "raw", no_argument, NULL, OPT_RAW },
 		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
 		{ "no-psi", no_argument, NULL, OPT_NO_PSI },
+		{ "json", no_argument, NULL, OPT_JSON },
 		{ NULL, 0, NULL, 0 },
 	};
 	char *end;
@@ -104,6 +109,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case OPT_NO_PSI:
 			o->no_psi = true;
+			break;
+		case OPT_JSON:
+			o->json = true;
 			break;
 		default:
 			usage(stderr);
@@ -360,7 +368,20 @@ static int report(struct why_bpf *skel, const struct opts *o, double elapsed,
 		       (unsigned long long)lost);
 
 	xb_verdict(&in, &v);
-	xb_why_print(o->out, &v, rows, n, o->top, psi_ok);
+	if (o->json) {
+		json_writer_t *w = jsonw_new(o->out);
+
+		if (!w) {
+			free(rows);
+			return -ENOMEM;
+		}
+		xb_json_begin(w, "why", XBNCH_VERSION, (__u64)(elapsed * 1e9));
+		xb_json_why(w, &v, rows, n, o->top, in.psi_some_pct, psi_ok, lost);
+		jsonw_end_object(w);
+		jsonw_destroy(&w);
+	} else {
+		xb_why_print(o->out, &v, rows, n, o->top, psi_ok);
+	}
 	free(rows);
 	return 0;
 }
