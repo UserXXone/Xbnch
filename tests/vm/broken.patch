@@ -1,0 +1,22 @@
+diff --git a/src/bpf/why.bpf.c b/src/bpf/why.bpf.c
+index bf5868a..f02a031 100644
+--- a/src/bpf/why.bpf.c
++++ b/src/bpf/why.bpf.c
+@@ -254,11 +254,17 @@ int snapshot(struct bpf_iter__task *ctx)
+ 	return 0;
+ }
+ 
++struct xb_no_such_type {
++	int nope;
++} __attribute__((preserve_access_index));
++
+ SEC("tp_btf/sched_process_exit")
+ int BPF_PROG(handle_exit, struct task_struct *p)
+ {
+ 	__u32 tid = BPF_CORE_READ(p, pid);
++	struct xb_no_such_type *bad = (void *)p;
+ 
++	tid += BPF_CORE_READ(bad, nope);
+ 	if (window_open)
+ 		account(p);
+ 	bpf_map_delete_elem(&blocked, &tid);
