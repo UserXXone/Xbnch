@@ -36,6 +36,13 @@ sudo make install PREFIX=/usr DESTDIR=/tmp/stage   # for packaging
 sudo make uninstall
 ```
 
+As a Debian package (Ubuntu 22.04+, Debian 12+):
+
+```sh
+make deb                     # build/xbnch_VERSION_ARCH.deb
+sudo apt install ./build/xbnch_*.deb
+```
+
 `man xbnch` lists every option; the JSON output is described in
 [docs/json.md](docs/json.md).
 
