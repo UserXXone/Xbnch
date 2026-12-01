@@ -26,6 +26,15 @@ check_eq() {
 	if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "got '$2', want '$3'"; fi
 }
 
+# check_range NAME VALUE MIN MAX (integers)
+check_range() {
+	if [ -n "$2" ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; then
+		pass "$1 ($2)"
+	else
+		fail "$1" "got '$2', want $3..$4"
+	fi
+}
+
 # col SYSCALL COLUMN: value from the table in $tmp/out
 col() { awk -v s="$1" -v c="$2" '$1 == s { print $c }' "$tmp/out"; }
 
@@ -170,10 +179,15 @@ check_eq "--hist unknown message" "$(head -1 "$tmp/err")" "xbnch: unknown syscal
 check_eq "--top 3 prints 3 rows" "$(($(wc -l < "$tmp/out") - 1))" "3"
 
 # --- -a does not count xbnch itself --------------------------------------------
-# xbnch polls with a 10 ms sleep, which would be ~100 sleeps per second.
-"$XBNCH" syscalls -a -d 1 > "$tmp/out" 2> "$tmp/err"
-sleeps=$(awk '$1 == "nanosleep" || $1 == "clock_nanosleep" { s += $2 } END { print s + 0 }' "$tmp/out")
-if [ "$sleeps" -lt 20 ]; then pass "-a excludes xbnch itself ($sleeps sleeps)"; else fail "-a excludes xbnch itself" "$sleeps sleep calls, xbnch counted its own"; fi
+# Per thread, so that the answer does not depend on what else runs (a Go
+# service sleeps 80 times a second): none of the rows may be xbnch's own.
+"$XBNCH" syscalls -a -t -d 1 > "$tmp/out" 2> "$tmp/err" &
+xpid=$!
+wait $xpid
+check_eq "-a excludes xbnch itself" \
+	"$(awk -v p="$xpid" '$1 == p { n++ } END { print n + 0 }' "$tmp/out")" "0"
+check_eq "-a -t sees other threads" \
+	"$(awk -v p="$xpid" 'NR > 1 && $1 != p { n++ } END { print (n > 0) }' "$tmp/out")" "1"
 
 # --- the command runs as the invoking user, not as root -------------------------
 SUDO_UID=65534 SUDO_GID=65534 "$XBNCH" syscalls -- id -u > "$tmp/out" 2> "$tmp/err"
@@ -214,6 +228,56 @@ check_eq "-o with -a: table in FILE" "$(grep -c '^SYSCALL' "$tmp/res")" "1"
 check_eq "-o unwritable exit status" "$?" "1"
 check_eq "-o unwritable message" "$(head -1 "$tmp/err")" \
 	"xbnch: cannot open '/nonexistent/dir/res': No such file or directory"
+
+# --- --json ------------------------------------------------------------------
+"$XBNCH" syscalls -a -d 1 --json > "$tmp/out" 2> "$tmp/err"
+check_eq "--json -a: exit status" "$?" "0"
+check_eq "--json -a: valid, schema 1, mode all" \
+	"$(jq -r '[.schema, .command, .mode] | join(" ")' "$tmp/out")" "1 syscalls all"
+check_eq "--json -a: has calls and a window" \
+	"$(jq '(.syscalls | length > 0) and (.duration_ns > 0)' "$tmp/out")" "true"
+check_eq "--json: no text on stderr" "$(grep -c '^SYSCALL' "$tmp/err")" "0"
+
+"$XBNCH" syscalls --json -o "$tmp/res" -- "$WORKLOAD" > /dev/null 2> "$tmp/err"
+check_eq "--json -o: getppid count" \
+	"$(jq '.syscalls[] | select(.name == "getppid") | .count' "$tmp/res")" "10000"
+check_eq "--json -o: close errors" \
+	"$(jq '.syscalls[] | select(.name == "close") | .errors' "$tmp/res")" "3"
+check_eq "--json: no tid without -t" \
+	"$(jq '[.syscalls[] | has("tid")] | any' "$tmp/res")" "false"
+check_eq "--json: no histogram without --hist" \
+	"$(jq '[.syscalls[] | has("hist_ns")] | any' "$tmp/res")" "false"
+
+"$XBNCH" syscalls --json -- echo hello > "$tmp/out" 2> "$tmp/err"
+check_eq "--json command: stdout starts with the command's output" \
+	"$(head -1 "$tmp/out")" "hello"
+check_eq "--json command: JSON follows on stdout" \
+	"$(tail -n +2 "$tmp/out" | jq -r '.command')" "syscalls"
+check_eq "--json command: nothing on stderr but messages" \
+	"$(grep -c '^{\|^SYSCALL' "$tmp/err")" "0"
+
+"$XBNCH" syscalls -t --json -o "$tmp/res" -- "$WORKLOAD" > /dev/null 2> "$tmp/err"
+check_eq "--json -t: every entry has a tid" \
+	"$(jq '[.syscalls[] | has("tid")] | all' "$tmp/res")" "true"
+
+"$XBNCH" syscalls --hist getppid --json -o "$tmp/res" -- "$WORKLOAD" > /dev/null 2> "$tmp/err"
+check_eq "--json --hist: only getppid has a histogram" \
+	"$(jq -c '[.syscalls[] | select(has("hist_ns")) | .name]' "$tmp/res")" '["getppid"]'
+check_eq "--json --hist: slot counts add up" \
+	"$(jq '.syscalls[] | select(.name == "getppid") | [.hist_ns[][2]] | add' "$tmp/res")" "10000"
+
+"$XBNCH" syscalls -a -i 1 -d 3 --json > "$tmp/out" 2> "$tmp/err"
+check_range "--json -i: documents, one per line" "$(jq -s length "$tmp/out")" 3 4
+check_eq "--json -i: lines" "$(wc -l < "$tmp/out")" "$(jq -s length "$tmp/out")"
+
+"$XBNCH" syscalls -a -i 1 --json -o "$tmp/res" > /dev/null 2> "$tmp/err" &
+xpid=$!
+sleep 2.5
+kill -INT $xpid
+wait $xpid
+check_eq "--json -i Ctrl+C: exit status" "$?" "130"
+check_range "--json -i Ctrl+C: complete documents" "$(jq -s length "$tmp/res")" 2 4
+check_eq "--json -i Ctrl+C: ends with a newline" "$(tail -c1 "$tmp/res" | wc -l)" "1"
 
 if [ "$fails" -ne 0 ]; then
 	echo "$fails integration test(s) FAILED"

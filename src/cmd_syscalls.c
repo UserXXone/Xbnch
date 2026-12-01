@@ -24,6 +24,7 @@
 #include "common.h"
 #include "bpf/syscalls.h"
 #include "lib/hist.h"
+#include "lib/jsonout.h"
 #include "lib/sctable.h"
 #include "lib/syscall_names.h"
 #include "syscalls.skel.h"
@@ -31,6 +32,7 @@
 #define OPT_DEBUG_MAPS	1000
 #define OPT_TOP		1001
 #define OPT_HIST	1002
+#define OPT_JSON	1003
 #define POLL_MS		10
 
 enum mode {
@@ -54,6 +56,7 @@ struct opts {
 	bool follow;		/* -f: also trace the children of -p PID */
 	bool debug_maps;
 	bool per_thread;	/* -t */
+	bool json;		/* --json */
 	int top;		/* --top N, 0: all rows */
 	int hist_nr;		/* --hist SYSCALL, -1: none */
 	pid_t pid;
@@ -86,6 +89,8 @@ static void usage(FILE *f)
 		"  -o FILE      write the results to FILE\n"
 		"  --top N      show only the N syscalls with the most total time\n"
 		"  --hist NAME  also print the latency histogram of syscall NAME\n"
+		"  --json       write the results as JSON (docs/json.md); with -i one\n"
+		"               document per line; with a COMMAND they follow its output\n"
 		"  -h, --help   show this help\n"
 		"\n"
 		"With a COMMAND, children are always traced. Tracing ends when the\n"
@@ -108,6 +113,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{ "help", no_argument, NULL, 'h' },
 		{ "top", required_argument, NULL, OPT_TOP },
 		{ "hist", required_argument, NULL, OPT_HIST },
+		{ "json", no_argument, NULL, OPT_JSON },
 		{ "debug-maps", no_argument, NULL, OPT_DEBUG_MAPS },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -168,6 +174,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 				xb_err("unknown syscall '%s'", optarg);
 				return XB_EXIT_USAGE;
 			}
+			break;
+		case OPT_JSON:
+			o->json = true;
 			break;
 		case OPT_DEBUG_MAPS:
 			o->debug_maps = true;
@@ -521,9 +530,34 @@ static void reset_threads(struct syscalls_bpf *skel,
 	}
 }
 
-/* Print one table (and histogram). Reports are separated by a blank line. */
+static void report_json(const struct opts *o, const struct xb_sc_row *rows,
+			size_t nrows, double secs)
+{
+	static const char *const modes[] = {
+		[MODE_PID] = "pid", [MODE_CMD] = "command", [MODE_ALL] = "all",
+	};
+	json_writer_t *w = jsonw_new(o->out);
+
+	if (!w)
+		return;
+	xb_json_begin(w, "syscalls", XBNCH_VERSION, (__u64)(secs * 1e9));
+	jsonw_string_field(w, "mode", modes[o->mode]);
+	if (o->mode == MODE_PID)
+		jsonw_uint_field(w, "pid", o->pid);
+	xb_json_syscalls(w, rows, nrows, o->top, o->per_thread, o->hist_nr);
+	/* 1: the per-thread table was full and some threads are missing */
+	jsonw_uint_field(w, "dropped",
+			 o->per_thread && nrows >= XB_MAX_THREAD_ENTRIES);
+	jsonw_end_object(w);
+	jsonw_destroy(&w);
+}
+
+/*
+ * Print one table (and histogram), or one JSON document. Text reports are
+ * separated by a blank line. @secs is the length of the window reported.
+ */
 static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
-		  int *nreports)
+		  int *nreports, double secs)
 {
 	size_t cap = o->per_thread ? XB_MAX_THREAD_ENTRIES : XB_MAX_SYSCALLS;
 	struct xb_sc_stat hist = { 0 };
@@ -553,6 +587,12 @@ static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
 	}
 	xb_sc_sort(rows, nrows);
 
+	if (o->json) {
+		report_json(o, rows, nrows, secs);
+		fflush(o->out);
+		free(rows);
+		return 0;
+	}
 	if ((*nreports)++)
 		fputc('\n', o->out);
 	xb_sc_print(o->out, rows, nrows, o->top, o->per_thread);
@@ -578,7 +618,9 @@ int cmd_syscalls(int argc, char **argv)
 	int go_fd = -1, err_fd = -1;
 	int e = 0, rc, err, nreports = 0, status = 0;
 	bool child_done = false, just_reported;
-	double t0, t1, next_report;
+	double t0, t1, next_report, win_start;
+	char *jbuf = NULL;
+	size_t jlen = 0;
 	pid_t pid = 0;
 	__u8 one = 1;
 	__u32 tgid;
@@ -613,6 +655,17 @@ int cmd_syscalls(int argc, char **argv)
 			xb_err("cannot open '%s': %s", o.out_path, strerror(errno));
 			return XB_EXIT_USAGE;
 		}
+	}
+
+	/*
+	 * JSON of a command: keep it until the command has ended, so that it
+	 * never gets in between the command's own output on stdout.
+	 */
+	if (o.json && o.mode == MODE_CMD && !o.out_path)
+		o.out = open_memstream(&jbuf, &jlen);
+	if (!o.out) {
+		xb_err("cannot buffer the output: %s", strerror(errno));
+		return XB_EXIT_ENV;
 	}
 
 	libbpf_set_print(xb_libbpf_print);
@@ -667,6 +720,7 @@ int cmd_syscalls(int argc, char **argv)
 	}
 
 	t0 = xb_now_sec();
+	win_start = t0;
 	next_report = t0 + o.interval;
 
 	if (o.mode == MODE_CMD) {
@@ -705,10 +759,11 @@ int cmd_syscalls(int argc, char **argv)
 
 		now = xb_now_sec();
 		if (o.interval && now >= next_report) {
-			if (report(skel, &o, true, &nreports)) {
+			if (report(skel, &o, true, &nreports, now - win_start)) {
 				rc = XB_EXIT_ENV;
 				goto out;
 			}
+			win_start = now;
 			next_report += o.interval;
 			just_reported = true;
 		}
@@ -728,7 +783,8 @@ int cmd_syscalls(int argc, char **argv)
 	else if (child_done && WIFSIGNALED(status))
 		fprintf(stderr, "Command killed by signal %d\n",
 			WTERMSIG(status));
-	if (!just_reported && report(skel, &o, false, &nreports)) {
+	if (!just_reported &&
+	    report(skel, &o, false, &nreports, t1 - win_start)) {
 		rc = XB_EXIT_ENV;
 		goto out;
 	}
@@ -743,7 +799,12 @@ int cmd_syscalls(int argc, char **argv)
 	rc = xb_stop_sig ? 128 + xb_stop_sig : XB_EXIT_OK;
 out:
 	syscalls_bpf__destroy(skel);
-	if (o.out_path && fclose(o.out) && !rc) {
+	if (jbuf) {
+		fclose(o.out);
+		fwrite(jbuf, 1, jlen, stdout);
+		fflush(stdout);
+		free(jbuf);
+	} else if (o.out_path && fclose(o.out) && !rc) {
 		xb_err("cannot write '%s': %s", o.out_path, strerror(errno));
 		rc = XB_EXIT_ENV;
 	}

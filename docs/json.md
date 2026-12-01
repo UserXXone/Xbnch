@@ -17,7 +17,7 @@ bytes that are not valid UTF-8 are replaced by `?`.
 | `version` | xbnch version |
 | `command` | `"syscalls"` or `"why"` |
 | `duration_ns` | length of the measured window |
-| `dropped` | updates lost because a table was full |
+| `dropped` | `why`: updates lost because the process table was full. `syscalls`: 1 if the per-thread table (`-t`) was full and some threads are missing, else 0 |
 
 ## `syscalls`
 
@@ -36,6 +36,15 @@ bytes that are not valid UTF-8 are replaced by `?`.
 - `hist_ns` is added to the syscall named by `--hist`: a list of
   `[low, high, count]` for the non-empty slots, `low` and `high` in ns
   (both inclusive; slot 0 is `[0, 0]`).
+
+### Where the JSON goes
+
+It goes to stdout, or to the file given with `-o`. Messages ("Tracing ...",
+"Traced ...") stay on stderr. With a COMMAND the document is written after
+the command has ended, so it follows the command's own output and never
+gets in between; use `-o FILE` to keep them apart. With `-i SECONDS` every
+interval is one document on one line (JSON Lines); Ctrl+C ends the last,
+partial interval with a complete line.
 
 ## `why`
 
