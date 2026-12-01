@@ -25,6 +25,20 @@ make
 Run the unit tests with `make test` (no root needed) and the integration
 tests with `sudo make test-integration`.
 
+## Install
+
+From source:
+
+```sh
+make
+sudo make install            # /usr/local/sbin/xbnch and man xbnch(8)
+sudo make install PREFIX=/usr DESTDIR=/tmp/stage   # for packaging
+sudo make uninstall
+```
+
+`man xbnch` lists every option; the JSON output is described in
+[docs/json.md](docs/json.md).
+
 ### Requirements
 
 - Linux 5.15 or newer with `CONFIG_DEBUG_INFO_BTF=y`
@@ -94,6 +108,26 @@ openat                     901        12         1.571       1.743      14.048
 Other options: `-a` traces the whole system, `-f` follows the children of
 `-p PID`, `-i SECONDS` prints a table every interval, `-t` breaks the results
 down per thread. See `xbnch syscalls --help`.
+
+### JSON
+
+`--json` writes the same results as a JSON document (nanoseconds and bytes
+as integers) for scripts. With a command the document follows the command's
+own output on stdout; use `-o FILE` to keep them apart. With `-i SECONDS`
+every interval is one line.
+
+```
+$ sudo xbnch syscalls --json -o res.json -- ls > /dev/null; jq '.syscalls[0]' res.json
+{
+  "name": "execve",
+  "nr": 59,
+  "count": 1,
+  "errors": 0,
+  "total_ns": 419849,
+  "avg_ns": 419849,
+  "max_ns": 419849
+}
+```
 
 ## `xbnch why`
 
