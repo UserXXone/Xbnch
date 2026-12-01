@@ -15,7 +15,7 @@ ARCH    := x86
 OUTPUT  := $(CURDIR)/build
 LIBBPF_SRC := $(CURDIR)/libbpf/src
 LIBBPF_OBJ := $(OUTPUT)/libbpf/libbpf.a
-LIBBPF_INC := $(OUTPUT)/libbpf/usr/include
+LIBBPF_INC := $(OUTPUT)/libbpf/include
 VMLINUX_H  ?= $(OUTPUT)/vmlinux.h
 
 CFLAGS  ?= -g -O2
@@ -48,7 +48,7 @@ $(LIBBPF_OBJ): $(wildcard $(LIBBPF_SRC)/*.[ch])
 	$(MAKE) -C $(LIBBPF_SRC) BUILD_STATIC_ONLY=1 OBJDIR=$(OUTPUT)/libbpf \
 		DESTDIR=$(OUTPUT)/libbpf prefix=/usr INCLUDEDIR=/include \
 		$(OUTPUT)/libbpf/libbpf.a install_headers
-	@# install_headers places headers under $(OUTPUT)/libbpf/usr/include/bpf
+	@# install_headers places headers under $(OUTPUT)/libbpf/include/bpf
 	@test -f $(LIBBPF_OBJ)
 
 # BTF dump of the running kernel (override with VMLINUX_H=path).
