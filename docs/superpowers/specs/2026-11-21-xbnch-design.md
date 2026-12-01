@@ -339,6 +339,14 @@ itiraz edebilir.
    testler, VDS'te 6.8. `sched_switch` imza farkı (5.18) ve task local
    storage gibi farklar CO-RE kontrolleriyle (`bpf_core_type_matches` vb.)
    ele alınır.
+   - **Deneme sonucu (2026-12-02, sahibi onayladı):** Dağıtım çekirdekleri
+     vmtest için uygun değil (9p modül olarak geliyor). Çekirdekler
+     kernel.org kaynağından, BTF/BPF/PSI/9p yerleşik küçük bir yapılandırmayla
+     Actions'ta derlenir ve önbelleğe alınır (ilk derleme 5.15 için 20 dk,
+     6.1 için 24 dk). vmtest v0.18.0 ikilisi kullanılır. GitHub runner'larında
+     KVM var, bir VM koşusu 10-15 sn sürer. Bilerek bozulmuş bir BPF programı
+     VM koşusunu başarısız yapar. Tüm BPF programları 5.15.227 ve 6.1.193'te
+     yüklenir ve `syscalls`/`why` çalışır.
 9. **Commit imzası ve yapay zekâ beyanı (sahibin kararı):**
    - Yazar: `Mehmet Rıfat Özkal`. Commit'ler bu kimlikle atılır.
    - Çekirdeğin `Documentation/process/coding-assistants.rst` belgesine göre

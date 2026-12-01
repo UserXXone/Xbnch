@@ -57,7 +57,7 @@ Modify: `src/cmd_syscalls.c`, `src/cmd_why.c` (`--json`), `src/common.h` (versio
 - [ ] **Step 1:** Find kernel images for 5.15 and 6.1 that have `CONFIG_DEBUG_INFO_BTF=y`, `CONFIG_BPF_SYSCALL=y`, `CONFIG_PSI=y`, `CONFIG_SCHEDSTATS`/`CONFIG_SCHED_INFO`, `CONFIG_TASK_IO_ACCOUNTING`, virtio drivers. Options, in order: (a) prebuilt images published by libbpf/bpf CI, (b) Ubuntu's `linux-image-unsigned-5.15.*` / Debian's 6.1 `vmlinuz` with their stock config, (c) build from kernel.org with a small config and cache it in Actions. Record which works and its download size / build time.
 - [ ] **Step 2:** Run `vmtest -k <image> 'uname -r; ./xbnch syscalls -d 1'` locally on the VDS (nested KVM if available, else TCG and record the slowdown). Must print the table.
 - [ ] **Step 3:** Prove the failure path: a build where one BPF program reads a nonexistent field must make the vmtest command exit non-zero.
-- [ ] **Step 4:** Report: chosen image source, per-kernel run time, whether KVM is available on GitHub's `ubuntu-24.04` runners, and any program that fails to load on 5.15 or 6.1. **If any program fails to load, stop and report before Task 5** (it needs a code fix the plan does not cover yet).
+- [ ] **Step 4:** (done 2026-12-02, see Task 5) Report: chosen image source, per-kernel run time, whether KVM is available on GitHub's `ubuntu-24.04` runners, and any program that fails to load on 5.15 or 6.1. **If any program fails to load, stop and report before Task 5** (it needs a code fix the plan does not cover yet).
 
 ### Task 1: Vendor json_writer and the JSON layer
 
@@ -140,12 +140,15 @@ Schema version 1 (exact keys; documented in `docs/json.md`):
 
 *Model: Opus · effort: high (CI that can lie is the risk)*
 
-**Files:** Create `tests/vm/run.sh`; modify `.github/workflows/ci.yml`, `README.md`
+**Spike result (Task 0, done 2026-12-02, owner approved the changes below):** distro kernels do not work (9p is a module), so the kernels are built from kernel.org sources in Actions with a small config, cached by the hash of the build script. First build 20 min (5.15) and 24 min (6.1), afterwards the cache hit takes seconds. vmtest v0.18.0 is the release binary, not a separate GitHub Action. GitHub runners have KVM (udev rule). A VM run takes 10-15 s. A deliberately broken BPF program (`tests/vm/broken.patch`) makes the VM run fail, so the job cannot be green by skipping. The same spike found that the main `ci` was red because of the libbpf header path (fixed in `6613a1e`).
 
-- [ ] **Step 1:** `tests/vm/run.sh`: prints `uname -r`, mounts what is missing (`/sys/kernel/debug`, `/sys/fs/bpf` if needed), runs a smoke set with `set -e`: `xbnch --version`; `xbnch syscalls -d 1` (table non-empty); `xbnch syscalls --json -- /bin/true` (valid JSON, `execve` present); `xbnch why -d 2 --json` (valid JSON, `schema == 1`); `why_workload --cpu 1 &` then `xbnch why -d 2` prints a verdict line. Exits non-zero on any failure.
-- [ ] **Step 2:** Job `vmtest` in `ci.yml`, matrix `kernel: [5.15, 6.1]`, needs `build` (artifact: `xbnch` and `why_workload` built with clang), image source and caching as found in Task 0, runs `vmtest -k $IMAGE tests/vm/run.sh`. The 6.8 coverage stays the VDS (spec 12.8).
-- [ ] **Step 3:** Prove it can fail: push a temporary branch commit that breaks a CO-RE read and see the job go red; then drop that commit (never merged). Link both runs in the task report.
+**Files:** Create `tests/vm/run.sh`, `tests/vm/build-kernel.sh`, `tests/vm/broken.patch` (from branch `spike/vmtest`, which is never merged); modify `.github/workflows/ci.yml`, `README.md`, spec 12.8
+
+- [ ] **Step 1:** Bring `tests/vm/*` over from `spike/vmtest` (`git checkout spike/vmtest -- tests/vm`).
+- [ ] **Step 2:** Add the `kernel` and `vmtest` jobs of `.github/workflows/vmtest-spike.yml` to `ci.yml` (matrix `version: [5.15.227, 6.1.193]`, kernel image cache, vmtest binary pinned to v0.18.0 with its sha256 checked, KVM step, smoke run, broken-program run). `vmtest` must run on pull requests too.
+- [ ] **Step 3:** Pin: when a new 5.15.x or 6.1.x is wanted, change the version in the matrix; the cache key follows the script hash and version.
 - [ ] **Step 4:** README "Supported kernels": 5.15 and 6.1 tested in CI, 6.8 on the development machine.
+- [ ] **Step 5:** Spec 12.8: add the spike result above.
 - [ ] Commit: `ci: run smoke tests on 5.15 and 6.1 in vmtest`.
 
 ### Task 6: Release workflow, changelog, version
