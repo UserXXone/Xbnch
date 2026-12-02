@@ -41,3 +41,77 @@ and built and tested elsewhere:
 2. **BPF CI** (`github.com/kernel-patches/bpf`, see bpf_devel_QA.rst "How
    do I run BPF CI on my changes"): a PR from the owner's fork against
    `bpf-next_base`. This is public, so the owner opens it.
+
+## How a BPF patch goes upstream (roadmap A3)
+
+Read from the bpf-next tree (2026-12-02): `Documentation/process/`
+`submitting-patches.rst`, `coding-assistants.rst`, `generated-content.rst`,
+`maintainer-netdev.rst` and `Documentation/bpf/bpf_devel_QA.rst`. The
+documents win over these notes; reread them before the first patch.
+
+### Tree and subject
+
+- `bpf` tree: fixes only. Subject `[PATCH bpf]`. A `Fixes:` tag is
+  mandatory.
+- `bpf-next` tree: features, cleanups, tests, docs. Subject
+  `[PATCH bpf-next]`. Most of our patches go here.
+- `git format-patch --subject-prefix='PATCH bpf-next' --base=auto`; a
+  series of more than one patch needs a cover letter (it becomes the merge
+  commit text). Rebase on the target tree before sending.
+- New version: `PATCH bpf-next v2`, always the whole series again, as a new
+  thread (not a reply), with a changelog below `---` that links the
+  previous version. Wait at least 24 hours between versions, do not wait
+  weeks.
+- bpf-next is closed during the merge window (two weeks after a release,
+  until `-rc1`): do not send features then.
+- More than 15 patches in one series: split it.
+
+### Where to send
+
+- `bpf@vger.kernel.org`; recipients from `scripts/get_maintainer.pl`.
+  Patches that touch other subsystems Cc their lists too.
+- Bugs too go to the list (never bugzilla), with the BPF maintainers and
+  the authors of the buggy commit in Cc.
+- Plain text mail only, no attachments, no HTML; `git send-email` or `b4`.
+- Review status is in patchwork:
+  `https://patchwork.kernel.org/project/netdevbpf/list/?delegate=121173`.
+  First feedback usually takes 2-3 business days.
+
+### What maintainers expect
+
+- **Testing is a hard requirement.** Verifier changes need selftests;
+  selftests are preferred over `samples/bpf`. Test on top of the target
+  tree. For us: our Actions + vmtest, then BPF CI (see above).
+- `scripts/checkpatch.pl --strict` clean, no new build warnings.
+- A commit message that explains **why**, not only what. No empty
+  messages.
+- Answer review comments on the list, interleaved and trimmed, and address
+  all of them in the next version.
+
+### AI-assisted patches
+
+- `coding-assistants.rst`: an AI agent **must not** add `Signed-off-by`.
+  Only the human submitter certifies the DCO, after reviewing the code and
+  taking full responsibility. The assistant never sends anything itself.
+- For bugs found with AI help it lists the steps: read the whole process
+  documentation first, verify with a reproducer, write and test the fix,
+  `Fixes:` tag, `get_maintainer.pl`, and say explicitly what could not be
+  built or tested. Vulnerabilities follow `security-bugs.rst` instead.
+- `generated-content.rst`: be transparent in the changelog or cover letter
+  about which tool was used, for which part, and how it was tested. The
+  maintainers may review such patches more strictly or reject them; the
+  submitter must understand and be able to defend every line.
+- The tree has no defined `Assisted-by:` tag. We keep `Assisted-by: Claude
+  Code` as our trailer and also state the tool use in plain words in the
+  changelog or cover letter, as `generated-content.rst` asks.
+
+### Our workflow per patch
+
+1. Claude: write the patch on a topic branch of the bpf-next clone, with
+   tests; `checkpatch.pl --strict`; build and test in Actions/vmtest;
+   draft the commit message, the tool-use note and the `get_maintainer.pl`
+   recipient list; report what was and was not tested.
+2. Owner: read and understand the patch, `git commit --amend -s`, open a
+   BPF CI PR from his fork, then send with `b4 send` or `git send-email`.
+3. Review: Claude drafts v2 from the comments; the owner decides, answers on
+   the list and sends.
