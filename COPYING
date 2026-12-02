@@ -1,0 +1,19 @@
+xbnch is provided under the terms of either of the following licenses, at
+your option:
+
+  SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+
+The full texts are in LICENSES/GPL-2.0 and LICENSES/BSD-2-Clause. Every
+source file states its license with an SPDX-License-Identifier line.
+
+Code that comes from other projects keeps its own license, given by the
+SPDX line in each of its files:
+
+- libbpf/ (git submodule, linked statically into the xbnch binary):
+  LGPL-2.1 OR BSD-2-Clause
+- src/lib/json_writer.c, src/lib/json_writer.h (from tools/bpf/bpftool in
+  the Linux kernel tree): GPL-2.0-or-later OR BSD-2-Clause and
+  GPL-2.0-only OR BSD-2-Clause
+
+The BPF programs in src/bpf/ are loaded into the kernel with the license
+string "Dual BSD/GPL".

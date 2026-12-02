@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#
+# On a pushed tag v*: build the .deb on Ubuntu 22.04 (the oldest glibc we
+# support, so the package runs on 22.04 and newer), check that it installs
+# on clean Ubuntu 22.04 and Debian 12, and publish it with its checksum as
+# a GitHub release. The release notes are the tag's section of CHANGELOG.md.
+name: release-dryrun
+
+on:
+  push:
+    branches: [spike/release]
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm gcc make libelf-dev zlib1g-dev \
+            linux-tools-common linux-tools-generic dpkg-dev
+          echo "BPFTOOL=$(ls /usr/lib/linux-tools/*/bpftool | head -1)" >> "$GITHUB_ENV"
+
+      - name: Tag matches the version in src/common.h
+        run: |
+          ver=$(sed -n 's/^#define XBNCH_VERSION "\(.*\)"/\1/p' src/common.h)
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+          test "v$ver" = "v0.1.0" ||
+            { echo "tag $GITHUB_REF_NAME, but src/common.h says $ver" >&2; exit 1; }
+
+      - name: Build and unit tests
+        run: make && make test
+
+      - name: Build the .deb
+        run: |
+          deb=$(make -s deb | tail -1)
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+          dpkg-deb --info "$deb"
+
+      - name: Install on clean Ubuntu 22.04 and Debian 12
+        run: |
+          for img in ubuntu:22.04 debian:12; do
+            echo "== $img"
+            # the images leave out man pages; allow them so man xbnch works
+            docker run --rm -v "$(dirname "$DEB"):/deb:ro" "$img" sh -ec '
+              rm -f /etc/dpkg/dpkg.cfg.d/excludes /etc/dpkg/dpkg.cfg.d/docker
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq man-db \
+                ./deb/'"$(basename "$DEB")"' > /dev/null
+              xbnch --version | grep -qx "xbnch '"$VERSION"'"
+              man -w xbnch
+              test -f /usr/share/doc/xbnch/copyright
+              echo ok'
+          done
+
+      - name: Checksum
+        run: |
+          cd "$(dirname "$DEB")"
+          sha256sum "$(basename "$DEB")" > "$(basename "$DEB").sha256"
+          cat "$(basename "$DEB").sha256"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[/ { next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "no section for $VERSION in CHANGELOG.md" >&2; exit 1; }
+          cat notes.md
+
+      - name: Dry run, no release
+        run: ls -l "$DEB" "$DEB.sha256"

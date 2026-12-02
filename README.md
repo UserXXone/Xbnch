@@ -11,7 +11,8 @@ two questions with a single binary and low overhead:
   seconds and names the bottleneck (CPU, I/O or memory) and the process
   most likely behind it, with the numbers. Works, see [`xbnch why`](#xbnch-why).
 
-Status: early development, nothing is released yet.
+Status: 0.1.0, the first release. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Build
 
@@ -36,7 +37,16 @@ sudo make install PREFIX=/usr DESTDIR=/tmp/stage   # for packaging
 sudo make uninstall
 ```
 
-As a Debian package (Ubuntu 22.04+, Debian 12+):
+As a Debian package (Ubuntu 22.04+, Debian 12+), from the
+[releases page](https://github.com/UserXXone/Xbnch/releases) (the `.deb`
+and its `.sha256` file):
+
+```sh
+sha256sum -c xbnch_0.1.0_amd64.deb.sha256
+sudo apt install ./xbnch_0.1.0_amd64.deb
+```
+
+or built yourself:
 
 ```sh
 make deb                     # build/xbnch_VERSION_ARCH.deb
@@ -301,4 +311,6 @@ See [docs/superpowers/specs/2026-11-21-xbnch-design.md](docs/superpowers/specs/2
 
 ## License
 
-`GPL-2.0 OR BSD-2-Clause`, the same dual license as libbpf. See `LICENSES/`.
+`GPL-2.0 OR BSD-2-Clause`, the same dual license as bpftool. See
+[COPYING](COPYING) and `LICENSES/`; libbpf and the vendored `json_writer`
+keep their own licenses.
