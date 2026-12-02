@@ -25,8 +25,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm gcc make libelf-dev zlib1g-dev \
-            linux-tools-common linux-tools-generic dpkg-dev
-          echo "BPFTOOL=$(ls /usr/lib/linux-tools/*/bpftool | head -1)" >> "$GITHUB_ENV"
+            linux-tools-common "linux-tools-$(uname -r)" dpkg-dev
+          echo "BPFTOOL=/usr/lib/linux-tools/$(uname -r)/bpftool" >> "$GITHUB_ENV"
 
       - name: Tag matches the version in src/common.h
         run: |
