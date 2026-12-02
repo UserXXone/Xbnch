@@ -61,6 +61,20 @@ sudo apt install clang llvm make libelf-dev zlib1g-dev bpftool
 
 (on Ubuntu the package providing `bpftool` is `linux-tools-generic`.)
 
+### Supported kernels
+
+| Kernel | Where it is tested |
+|--------|--------------------|
+| 5.15.227 | CI, in a VM ([vmtest](https://github.com/danobi/vmtest)) |
+| 6.1.193 | CI, in a VM (vmtest) |
+| 6.8 | development machine, full integration tests |
+
+In CI every push and pull request builds xbnch, boots each kernel in QEMU,
+loads all BPF programs and runs `syscalls` and `why` (`tests/vm/run.sh`).
+A second run with a deliberately broken BPF program must fail, so the job
+cannot pass by skipping the tests. Other kernels from 5.15 on should work
+but are not tested.
+
 ## `xbnch syscalls`
 
 Run a command and see what it spends its system call time on. With a

@@ -347,6 +347,11 @@ itiraz edebilir.
      KVM var, bir VM koşusu 10-15 sn sürer. Bilerek bozulmuş bir BPF programı
      VM koşusunu başarısız yapar. Tüm BPF programları 5.15.227 ve 6.1.193'te
      yüklenir ve `syscalls`/`why` çalışır.
+   - **CI (release planı Görev 5):** `ci.yml` içindeki `kernel` ve `vmtest`
+     işleri her push ve PR'da çalışır. Betikler `tests/vm/` altındadır.
+     vmtest ikilisinin sha256'sı denetlenir. Yeni bir 5.15.x ya da 6.1.x
+     için matristeki sürüm değiştirilir, önbellek anahtarı sürüme ve derleme
+     betiğine bağlıdır.
 9. **Commit imzası ve yapay zekâ beyanı (sahibin kararı):**
    - Yazar: `Mehmet Rıfat Özkal`. Commit'ler bu kimlikle atılır.
    - Çekirdeğin `Documentation/process/coding-assistants.rst` belgesine göre

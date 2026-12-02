@@ -40,3 +40,92 @@ jobs:
           submodules: recursive
       - name: checkpatch
         run: make check
+
+  # Kernels for vmtest, built from kernel.org sources (distro kernels have 9p
+  # as a module, vmtest needs it built in). To test a newer 5.15.x or 6.1.x,
+  # change the version here and in the vmtest matrix; the cache key follows
+  # the version and the build script.
+  kernel:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [5.15.227, 6.1.193]
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bzImage-${{ matrix.version }}
+          key: bzImage-${{ matrix.version }}-${{ hashFiles('tests/vm/build-kernel.sh') }}
+      - name: Install kernel build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flex bison dwarves libssl-dev libelf-dev bc
+      - name: Build kernel
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tests/vm/build-kernel.sh ${{ matrix.version }} "$PWD/bzImage-${{ matrix.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bzImage-${{ matrix.version }}
+          path: bzImage-${{ matrix.version }}
+          retention-days: 1
+
+  # Load the BPF programs and run the smoke tests on each kernel. The second
+  # run uses a deliberately broken program and must fail: a job that is
+  # green because nothing ran would be worse than no job.
+  vmtest:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [5.15.227, 6.1.193]
+    env:
+      VMTEST_URL: https://github.com/danobi/vmtest/releases/download/v0.18.0/vmtest-x86_64
+      VMTEST_SHA256: 63270a3f763f97f268e0ee8d3591f79b6ff17ece7b6dff8f9440207bb04b64f3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: bzImage-${{ matrix.version }}
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm make libelf-dev zlib1g-dev \
+            linux-tools-common linux-tools-generic \
+            qemu-system-x86 qemu-guest-agent qemu-utils ovmf
+          curl -sSfL -o vmtest "$VMTEST_URL"
+          echo "$VMTEST_SHA256  vmtest" | sha256sum -c -
+          chmod +x vmtest
+          echo "BPFTOOL=$(ls /usr/lib/linux-tools/*/bpftool | head -1)" >> "$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          else
+            echo "no /dev/kvm: TCG"
+          fi
+      - name: Build xbnch
+        run: make CC=clang && make CC=clang "$PWD/build/tests/why_workload"
+      - name: Smoke tests in the VM
+        run: |
+          set -o pipefail
+          ./vmtest -k bzImage-${{ matrix.version }} "$PWD/tests/vm/run.sh" | tee vm.log
+          grep -q "^kernel: ${{ matrix.version }}" vm.log
+          grep -q '^vm smoke tests passed' vm.log
+      - name: Broken BPF program must fail in the VM
+        run: |
+          git apply tests/vm/broken.patch
+          make CC=clang
+          if ./vmtest -k bzImage-${{ matrix.version }} "$PWD/tests/vm/run.sh"; then
+            echo "broken program did not fail the VM run" >&2
+            exit 1
+          fi
+          echo "broken program failed as expected"
