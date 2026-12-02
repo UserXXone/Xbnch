@@ -16,7 +16,9 @@ and, for real gaps, the kernel itself.
   `[PATCH bpf-next]` subject prefix, selftests with every change).
 - AI use follows `Documentation/process/coding-assistants.rst`: Claude never
   adds `Signed-off-by`; the owner reviews, signs and sends every patch
-  themselves. Patches carry `Assisted-by: Claude Code`.
+  themselves. Kernel patches state the use of Claude Code in a sentence of
+  the commit message, not with an `Assisted-by:` trailer, which
+  checkpatch.pl rejects (owner's decision, 2026-12-02).
 - Nothing is sent to a mailing list or opened as an upstream PR by Claude.
   Claude prepares the patch and the command; the owner sends it.
 - The owner's email is used only in their own git and send-email config on the

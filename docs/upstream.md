@@ -101,9 +101,13 @@ documents win over these notes; reread them before the first patch.
   about which tool was used, for which part, and how it was tested. The
   maintainers may review such patches more strictly or reject them; the
   submitter must understand and be able to defend every line.
-- The tree has no defined `Assisted-by:` tag. We keep `Assisted-by: Claude
-  Code` as our trailer and also state the tool use in plain words in the
-  changelog or cover letter, as `generated-content.rst` asks.
+- The tree has no defined `Assisted-by:` tag, and `checkpatch.pl` reports
+  it ("Non-standard signature", or "Unrecognized email address" when it
+  takes the line for an address). So kernel patches carry **no**
+  `Assisted-by:` trailer; the commit message says in plain words that
+  Claude Code was used, for which part, and how the author tested it, as
+  `generated-content.rst` asks (owner's decision, 2026-12-02). Commits in
+  this repo keep `Assisted-by: Claude Code`.
 
 ### Our workflow per patch
 
