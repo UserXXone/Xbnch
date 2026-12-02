@@ -54,7 +54,7 @@ jobs:
           git -c user.name=ci -c user.email=ci@localhost am -q ../upstream/elf-syms/*.patch
           git log --oneline -3
 
-      - name: Build the kernel (selftests config + vmtest drivers)
+      - name: Build the kernel (selftests config + vmtest drivers, with modules)
         working-directory: linux
         run: |
           make -s defconfig
@@ -66,7 +66,8 @@ jobs:
             -e VIRTIO -e VIRTIO_PCI -e VIRTIO_CONSOLE -e DEVTMPFS -e DEVTMPFS_MOUNT
           make -s olddefconfig
           grep -q '^CONFIG_9P_FS=y' .config && grep -q '^CONFIG_DEBUG_INFO_BTF=y' .config
-          time make -s -j"$(nproc)" bzImage
+          time make -s -j"$(nproc)"
+          test -f Module.symvers
 
       - name: Build test_progs
         working-directory: linux

@@ -1,4 +1,4 @@
-From 37e643a0dfee3c19c75a2f1c91fe92748d1cd49b Mon Sep 17 00:00:00 2001
+From 13b6ea9c2466bd41992b8b094ddbd3ee3e20f9ac Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Mehmet=20R=C4=B1fat=20=C3=96zkal?= <mehmetozkal12@gmail.com>
 Date: Wed, 2 Dec 2026 19:06:16 +0300
 Subject: [PATCH 2/2] selftests/bpf: Test elf_resolve_syms_offsets() without
@@ -9,7 +9,8 @@ Build liburandom_read_stripped.so, a copy of liburandom_read.so without
 functions with elf_resolve_syms_offsets(). Without the previous patch the
 call fails with -ENOENT.
 
-Assisted-by: Claude Code
+Written with the help of Claude Code, an AI coding assistant, and
+reviewed by the author.
 ---
  tools/testing/selftests/bpf/Makefile          | 12 +++++++--
  .../bpf/prog_tests/uprobe_multi_test.c        | 25 +++++++++++++++++++
