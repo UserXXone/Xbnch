@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+# Test branch, never merged: build the bpf tree with the two patches in
+# upstream/elf-syms/, boot it in vmtest and run the uprobe_multi_test
+# selftests; then drop the libbpf fix and check that the new subtest fails.
+name: upstream-elf-syms
+
+on:
+  push:
+    branches: [upstream/elf-syms]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: 12e84ae1e0bd1f221eb804ecfa2a1e2105270015
+      VMTEST_URL: https://github.com/danobi/vmtest/releases/download/v0.18.0/vmtest-x86_64
+      VMTEST_SHA256: 63270a3f763f97f268e0ee8d3591f79b6ff17ece7b6dff8f9440207bb04b64f3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison bc dwarves \
+            libssl-dev libelf-dev zlib1g-dev libcap-dev libzstd-dev \
+            python3-docutils rsync cpio \
+            qemu-system-x86 qemu-guest-agent qemu-utils ovmf
+          # LLVM 20 from apt.llvm.org: bpf selftests need a recent clang
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 20
+          for t in clang llc lld ld.lld llvm-strip llvm-objcopy llvm-readelf llvm-objdump llvm-ar llvm-nm llvm-config; do
+            sudo ln -sf "/usr/bin/$t-20" "/usr/local/bin/$t"
+          done
+          clang --version | head -1
+          curl -sSfL -o vmtest "$VMTEST_URL"
+          echo "$VMTEST_SHA256  vmtest" | sha256sum -c -
+          chmod +x vmtest
+          sudo mv vmtest /usr/local/bin/
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch the bpf tree and apply the patches
+        run: |
+          git clone -q --depth 50 https://git.kernel.org/pub/scm/linux/kernel/git/bpf/bpf.git linux
+          cd linux
+          git checkout -q "$BASE" || { echo "base $BASE not in the last 50 commits" >&2; exit 1; }
+          git -c user.name=ci -c user.email=ci@localhost am -q ../upstream/elf-syms/*.patch
+          git log --oneline -3
+
+      - name: Build the kernel (selftests config + vmtest drivers)
+        working-directory: linux
+        run: |
+          make -s defconfig
+          scripts/kconfig/merge_config.sh -m .config \
+            tools/testing/selftests/bpf/config \
+            tools/testing/selftests/bpf/config.vm \
+            tools/testing/selftests/bpf/config.x86_64 > /dev/null
+          scripts/config -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e 9P_FS_POSIX_ACL \
+            -e VIRTIO -e VIRTIO_PCI -e VIRTIO_CONSOLE -e DEVTMPFS -e DEVTMPFS_MOUNT
+          make -s olddefconfig
+          grep -q '^CONFIG_9P_FS=y' .config && grep -q '^CONFIG_DEBUG_INFO_BTF=y' .config
+          time make -s -j"$(nproc)" bzImage
+
+      - name: Build test_progs
+        working-directory: linux
+        run: time make -s -C tools/testing/selftests/bpf -j"$(nproc)" test_progs
+
+      - name: Run uprobe_multi_test with the fix
+        working-directory: linux
+        run: |
+          set -o pipefail
+          vmtest -k arch/x86/boot/bzImage \
+            "cd $PWD/tools/testing/selftests/bpf && ./test_progs -t uprobe_multi_test" | tee ok.log
+          grep -q 'resolve_syms_no_symtab:OK' ok.log
+
+      - name: Without the libbpf fix the new subtest must fail
+        working-directory: linux
+        run: |
+          git revert --no-edit -q HEAD~1 2>/dev/null ||
+            git -c user.name=ci -c user.email=ci@localhost revert --no-edit HEAD~1
+          make -s -C tools/testing/selftests/bpf -j"$(nproc)" test_progs
+          vmtest -k arch/x86/boot/bzImage \
+            "cd $PWD/tools/testing/selftests/bpf && ./test_progs -t uprobe_multi_test/resolve_syms_no_symtab" | tee bad.log || true
+          grep -q 'resolve_syms_no_symtab:FAIL' bad.log
