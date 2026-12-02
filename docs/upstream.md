@@ -115,3 +115,63 @@ documents win over these notes; reread them before the first patch.
    BPF CI PR from their fork, then send with `b4 send` or `git send-email`.
 3. Review: Claude drafts v2 from the comments; the owner decides, answers on
    the list and sends.
+
+## First patch candidates (roadmap B1, 2026-12-02)
+
+Checked against bpf-next `c846c9845` and the netdevbpf patchwork (search
+API; lore.kernel.org refuses automated requests). Ranked by value for the
+first patch: real, small, testable on the VDS, nobody working on it.
+
+| # | Candidate | Tree | Effort | Risk |
+|---|-----------|------|--------|------|
+| 1 | libbpf: `elf_resolve_syms_offsets()` fails on binaries without `.symtab` | bpf (fix) | small | low |
+| 2 | bpftool docs: `perf list` does not show link-based programs | bpf-next | small | low |
+| 3 | bpftool docs: cgroup attach type names | bpf-next | small | low |
+| 4 | libbpf: `bpf_core_type_matches()` and integer names / `char` signedness | bpf-next (RFC first) | medium-large | medium |
+
+1. **`elf_resolve_syms_offsets()` returns `-ENOENT` although every symbol
+   was found.** [libbpf#953](https://github.com/libbpf/libbpf/issues/953),
+   no comments, no patch in patchwork. In `tools/lib/bpf/elf.c` the loop
+   over `{ SHT_DYNSYM, SHT_SYMTAB }` does `continue` on `-ENOENT` but keeps
+   `err`. A stripped binary has no `.symtab`: all symbols are found in
+   `.dynsym`, `cnt == cnt_done`, yet `err` is still `-ENOENT`, so the
+   offsets are freed and the call fails. It is used by
+   `bpf_program__attach_uprobe_multi()` with a symbol list, so uprobe_multi
+   on a stripped binary fails while the single uprobe API works (what the
+   reporter saw). `elf_resolve_pattern_offsets()` does not have the problem.
+   Fix: reset `err` after a missing section (or decide the result from
+   `cnt_done` only). Test: a `uprobe_multi` selftest against a stripped
+   copy of the test binary; the VDS kernel (6.8) has uprobe_multi, so a
+   reproducer can run here before anything else.
+   `Fixes: 7ace84c68929 ("libbpf: Add elf_resolve_syms_offsets function")`.
+   Next step per `coding-assistants.rst`: reproduce first, then fix.
+2. **bpftool-perf docs**
+   ([bpftool#61](https://github.com/libbpf/bpftool/issues/61)): document
+   that `bpftool perf list` shows only programs held by an open FD, not
+   those attached through BPF links. Needs a quick check of the current
+   behaviour on 6.8 first.
+3. **bpftool-cgroup docs**
+   ([bpftool#95](https://github.com/libbpf/bpftool/issues/95)): the man page
+   still lists the legacy attach type names; libbpf names are preferred
+   since torvalds/linux@1ba5ad36e00f. Check what the bpf-next page lists
+   before writing.
+4. **`bpf_core_type_matches()`**
+   ([libbpf#995](https://github.com/libbpf/libbpf/issues/995),
+   [libbpf#996](https://github.com/libbpf/libbpf/issues/996)): integer names
+   are compared although GCC and clang spell them differently, and `char`
+   signedness differs between the BPF target and 6.2+ kernel BTF. Real and
+   close to what xbnch does (CO-RE checks across kernels), but it changes
+   matching semantics: ask on the list (RFC) before writing code. Not a
+   first patch.
+
+Already taken, not candidates: `btf__align_of()` NULL dereference
+([libbpf#983](https://github.com/libbpf/libbpf/issues/983), patch v2 in
+changes-requested since 2026-09-19) and the debugfs/tracefs order
+([libbpf#966](https://github.com/libbpf/libbpf/issues/966), patch in
+changes-requested since 2026-10-18). `bpftool btf dump file` docs
+([bpftool#60](https://github.com/libbpf/bpftool/issues/60)) are already
+fixed in bpf-next.
+
+**Recommendation:** start with 1 (a real bug fix with a selftest earns
+more trust than a doc patch), keep 2 or 3 as a warm-up if the owner wants a
+first mail with less at stake.
