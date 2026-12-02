@@ -16,10 +16,10 @@ and, for real gaps, the kernel itself.
   `[PATCH bpf-next]` subject prefix, selftests with every change).
 - AI use follows `Documentation/process/coding-assistants.rst`: Claude never
   adds `Signed-off-by`; the owner reviews, signs and sends every patch
-  himself. Patches carry `Assisted-by: Claude Code`.
+  themselves. Patches carry `Assisted-by: Claude Code`.
 - Nothing is sent to a mailing list or opened as an upstream PR by Claude.
   Claude prepares the patch and the command; the owner sends it.
-- The owner's email is used only in his own git and send-email config on the
+- The owner's email is used only in their own git and send-email config on the
   VDS, never in files committed to this repo.
 - Stop and ask before any step that is public and hard to undo (mailing
   list mail, upstream PR, public issue).
@@ -57,7 +57,7 @@ and, for real gaps, the kernel itself.
   Claude writes it, runs `checkpatch.pl --strict` and the relevant
   selftests (in vmtest), the owner reviews, signs and sends.
 - [ ] **B3:** Handle review: Claude drafts the v2, the owner decides and
-  answers on the list himself.
+  answers on the list themselves.
 
 ### Phase C: libxbnch
 

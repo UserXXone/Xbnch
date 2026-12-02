@@ -112,6 +112,6 @@ documents win over these notes; reread them before the first patch.
    draft the commit message, the tool-use note and the `get_maintainer.pl`
    recipient list; report what was and was not tested.
 2. Owner: read and understand the patch, `git commit --amend -s`, open a
-   BPF CI PR from his fork, then send with `b4 send` or `git send-email`.
+   BPF CI PR from their fork, then send with `b4 send` or `git send-email`.
 3. Review: Claude drafts v2 from the comments; the owner decides, answers on
    the list and sends.
