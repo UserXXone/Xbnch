@@ -23,10 +23,18 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential flex bison bc dwarves \
+          sudo apt-get install -y build-essential flex bison bc cmake libdw-dev \
             libssl-dev libelf-dev zlib1g-dev libcap-dev libzstd-dev \
             python3-docutils rsync cpio \
             qemu-system-x86 qemu-guest-agent qemu-utils ovmf
+          # pahole from source: Ubuntu's 1.25 cannot encode the __int128
+          # kfuncs of bpf_testmod (BPF CI builds it from source too)
+          git clone -q --depth 1 --branch v1.32 --recurse-submodules \
+            https://git.kernel.org/pub/scm/devel/pahole/pahole.git /tmp/pahole
+          cmake -S /tmp/pahole -B /tmp/pahole/build -D__LIB=lib -DCMAKE_INSTALL_PREFIX=/usr/local > /dev/null
+          sudo make -s -C /tmp/pahole/build -j"$(nproc)" install
+          sudo ldconfig
+          pahole --version
           # LLVM 20 from apt.llvm.org: bpf selftests need a recent clang
           wget -q https://apt.llvm.org/llvm.sh
           sudo bash llvm.sh 20
