@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <bpf/bpf.h>
+#include <bpf/btf.h>
 #include <bpf/libbpf.h>
 
 #include "common.h"
@@ -163,6 +164,26 @@ static int count_keys(int fd)
 	return n;
 }
 
+/* Whether the running kernel's BTF has function @name (fentry target). */
+static bool kernel_has_func(const char *name)
+{
+	struct btf *btf = btf__load_vmlinux_btf();
+	bool found;
+
+	if (!btf)
+		return false;
+	found = btf__find_by_name_kind(btf, name, BTF_KIND_FUNC) > 0;
+	btf__free(btf);
+	return found;
+}
+
+static __u64 page_size(void)
+{
+	long sz = sysconf(_SC_PAGESIZE);
+
+	return sz > 0 ? sz : 4096;
+}
+
 static int print_raw(struct why_bpf *skel, FILE *f)
 {
 	int fd = bpf_map__fd(skel->maps.procs);
@@ -170,13 +191,13 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 	__u32 key, next;
 	void *prev = NULL;
 
-	fprintf(f, "PID COMM CPU_NS RUNQ_NS DSTATE_NS RECLAIM_NS READ_BYTES WRITE_BYTES IOWAIT_NS\n");
+	fprintf(f, "PID COMM CPU_NS RUNQ_NS DSTATE_NS RECLAIM_NS READ_BYTES WRITE_BYTES IOWAIT_NS EXIT_RSS_GROWTH\n");
 	while (!bpf_map_get_next_key(fd, prev, &next)) {
 		key = next;
 		prev = &key;
 		if (bpf_map_lookup_elem(fd, &key, &p))
 			continue;
-		fprintf(f, "%u %.*s %llu %llu %llu %llu %llu %llu %llu\n", key,
+		fprintf(f, "%u %.*s %llu %llu %llu %llu %llu %llu %llu %llu\n", key,
 			(int)sizeof(p.comm), p.comm,
 			(unsigned long long)p.cpu_ns,
 			(unsigned long long)p.runq_ns,
@@ -184,7 +205,8 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 			(unsigned long long)p.reclaim_ns,
 			(unsigned long long)p.read_bytes,
 			(unsigned long long)p.write_bytes,
-			(unsigned long long)p.iowait_ns);
+			(unsigned long long)p.iowait_ns,
+			(unsigned long long)p.exit_rss_growth * page_size());
 	}
 	return 0;
 }
@@ -259,8 +281,10 @@ static int cmp_row_pid(const void *a, const void *b)
 }
 
 /*
- * One row per process seen by BPF, with its RSS growth (processes alive
- * at the end only) and its parent's name.
+ * One row per process seen by BPF, with its RSS growth and its parent's
+ * name. RSS growth: /proc at both ends for processes alive at the end;
+ * peak growth measured in BPF for processes that started and ended inside
+ * the window; unknown (0) for processes that ended but started before.
  */
 static int collect(struct why_bpf *skel, const struct rss_snap *r0,
 		   const struct rss_snap *r1, struct xb_why_row **out,
@@ -296,6 +320,9 @@ static int collect(struct why_bpf *skel, const struct rss_snap *r0,
 			if (!rss_find(r0, key, &start))
 				start = 0;
 			r->rss_growth = (__s64)(end - start);
+		} else if (r->st.exit_rss_growth) {
+			r->rss_growth = (__s64)(r->st.exit_rss_growth *
+						page_size());
 		}
 		n++;
 	}
@@ -423,6 +450,8 @@ int cmd_why(int argc, char **argv)
 		goto out;
 	}
 	skel->rodata->self_tgid = getpid();
+	if (!kernel_has_func("taskstats_exit"))
+		bpf_program__set_autoload(skel->progs.handle_group_exit, false);
 	err = why_bpf__load(skel);
 	if (!err)
 		err = why_bpf__attach(skel);

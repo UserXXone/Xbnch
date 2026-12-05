@@ -18,6 +18,11 @@ struct xb_why_proc {
 	__u64 reclaim_ns;	/* direct and memcg reclaim */
 	__u64 read_bytes;
 	__u64 write_bytes;
+	/*
+	 * Started (fork or exec) and ended inside the window: peak RSS
+	 * minus RSS at the start, in pages. 0 otherwise.
+	 */
+	__u64 exit_rss_growth;
 	__u32 ppid;
 	char comm[16];		/* group leader's comm */
 };

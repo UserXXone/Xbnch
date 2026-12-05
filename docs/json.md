@@ -71,4 +71,6 @@ partial interval with a complete line.
 - `processes` holds the top `--top` rows of the WAITING table and of the
   CONSUMING table (all rows with `--top 0`), in WAITING order (total of
   `runq_ns`, `dstate_ns` and `reclaim_ns`, descending). Rows with no waiting
-  and no consumption are left out. `rss_growth_bytes` can be negative.
+  and no consumption are left out. `rss_growth_bytes` can be negative;
+  for a process that started and ended inside the window it is the peak
+  growth (see README, Known limits).

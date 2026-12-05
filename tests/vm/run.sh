@@ -31,4 +31,12 @@ wait $wl
 echo "$out" | head -8
 echo "$out" | grep -q '^VERDICT: '
 
+echo "== why: RSS growth of a process that starts and ends in the window"
+( sleep 1.5; "$WL" --mem 64 --time 0.3 ) &
+out=$("$X" why --raw -d 4)
+wait
+mib=$(echo "$out" | awk '$2 == "why_workload" { m = $10 } END { printf "%d", m / 1048576 }')
+echo "exit RSS growth: $mib MiB"
+[ "$mib" -ge 60 ] && [ "$mib" -le 100 ]
+
 echo "vm smoke tests passed"

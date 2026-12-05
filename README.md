@@ -260,7 +260,11 @@ thresholds are in `src/lib/verdict.h`.
 - `IO-WAIT` is only what the kernel marks as I/O wait. A task blocked on a
   lock held by another task doing I/O (for example the journal) is
   `D-OTHER`, although it waits for I/O indirectly.
-- RSS growth is shown only for processes alive at the end of the window.
+- RSS growth is the RSS at the end minus the RSS at the start. A process
+  that starts (fork or exec) and ends inside the window shows its peak RSS
+  growth instead, read just before its memory is freed (needs
+  `CONFIG_TASKSTATS`, on in the usual distribution kernels). A process
+  that was already running and ends inside the window shows none.
 - CPU wait needs `CONFIG_SCHED_INFO` and disk bytes
   `CONFIG_TASK_IO_ACCOUNTING`; both are on in the usual distribution
   kernels, xbnch prints a note otherwise.

@@ -8,6 +8,8 @@
  *   --switch N     two threads ping-pong one byte over pipes N times
  *   --vfork N      N times: a vfork-style child sleeps --time / N seconds
  *                  while the parent waits uninterruptibly, not for I/O
+ *   --spawn MB     touch MB of memory, then start small children: fork and
+ *                  exit, fork and exec /bin/true, posix_spawn /bin/true
  *   --time S       duration (default 3)
  */
 #define _GNU_SOURCE
@@ -15,6 +17,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -181,6 +184,40 @@ static int run_vfork(int n)
 	return 0;
 }
 
+extern char **environ;
+
+static int run_spawn(long mb)
+{
+	size_t n = (size_t)mb << 20, i;
+	char *argv[] = { "true", NULL };
+	char *p = malloc(n);
+	pid_t pid;
+
+	if (!p) {
+		perror("malloc");
+		return 1;
+	}
+	for (i = 0; i < n; i += 4096)
+		p[i] = 1;
+	pid = fork();
+	if (!pid)
+		_exit(0);
+	waitpid(pid, NULL, 0);
+	pid = fork();
+	if (!pid) {
+		execv("/bin/true", argv);
+		_exit(127);
+	}
+	waitpid(pid, NULL, 0);
+	if (posix_spawn(&pid, "/bin/true", NULL, NULL, argv, environ)) {
+		perror("posix_spawn");
+		return 1;
+	}
+	waitpid(pid, NULL, 0);
+	free(p);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = NULL, *arg = NULL;
@@ -195,7 +232,7 @@ int main(int argc, char **argv)
 		}
 	}
 	if (!mode) {
-		fprintf(stderr, "usage: why_workload --cpu N|--threads N|--io FILE|--mem MB|--switch N|--vfork N [--time S]\n");
+		fprintf(stderr, "usage: why_workload --cpu N|--threads N|--io FILE|--mem MB|--switch N|--vfork N|--spawn MB [--time S]\n");
 		return 2;
 	}
 	if (!strcmp(mode, "--cpu"))
@@ -210,6 +247,8 @@ int main(int argc, char **argv)
 		return run_switch(atol(arg));
 	if (!strcmp(mode, "--vfork"))
 		return run_vfork(atoi(arg));
+	if (!strcmp(mode, "--spawn"))
+		return run_spawn(atol(arg));
 	fprintf(stderr, "unknown mode %s\n", mode);
 	return 2;
 }

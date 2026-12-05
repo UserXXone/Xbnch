@@ -34,7 +34,7 @@ check_range() {
 
 # raw PID COLUMN: value from the --raw output in $tmp/out (1 = PID)
 raw() { awk -v p="$1" -v c="$2" '$1 == p { print $c }' "$tmp/out"; }
-CPU=3 RUNQ=4 DSTATE=5 RECLAIM=6 RD=7 WR=8 IOWAIT=9
+CPU=3 RUNQ=4 DSTATE=5 RECLAIM=6 RD=7 WR=8 IOWAIT=9 EXITRSS=10
 MS=1000000
 
 # wait_for FILE PATTERN SECONDS
@@ -112,6 +112,22 @@ v=$(raw $wpid $DSTATE)
 check_range "vfork parent: uninterruptible ms" "$((${v:-0} / MS))" 1500 2500
 v=$(raw $wpid $IOWAIT)
 check_range "vfork parent: I/O wait ms" "$((${v:-0} / MS))" 0 50
+
+# --- RSS growth of processes that start and end inside the window ----------
+sample 3
+"$W" --mem 200 --time 0.5 & wpid=$!
+wait $wpid
+wait $xpid
+v=$(raw $wpid $EXITRSS)
+check_range "200 MiB for 0.5 s, exited: RSS growth MiB" "$((${v:-0} >> 20))" 190 260
+
+# children of a 300 MiB parent are not charged the parent's memory
+sample 3
+"$W" --spawn 300 & wpid=$!
+wait $wpid
+wait $xpid
+v=$(awk -v p="$wpid" 'NR > 1 && $1 > p && $10 > m { m = $10 } END { printf "%d", m / 1048576 }' "$tmp/out")
+check_range "fork/exec/posix_spawn children of a 300 MiB parent: max MiB" "$v" 0 16
 
 # idle kernel threads (TASK_IDLE) must not count as waiting
 "$XBNCH" why --raw -d 2 > "$tmp/out" 2> "$tmp/err"

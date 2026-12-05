@@ -14,6 +14,12 @@
  * reclaim stalls (mm_vmscan_{direct,memcg}_reclaim_begin/end). A sleep
  * with task_struct::in_iowait set (io_schedule(), what PSI counts as
  * I/O) is I/O wait; other uninterruptible sleeps (locks, vfork) are not.
+ *
+ * RSS growth comes from /proc at both ends of the window in user space.
+ * A process that starts and ends inside the window is not there at
+ * either end: its RSS is read at fork or exec and its peak RSS just
+ * before its memory is freed at exit (taskstats_exit(), which runs
+ * before exit_mm() on every kernel).
  */
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
@@ -92,6 +98,53 @@ struct {
 	__type(key, __u32);
 	__type(value, struct block);
 } blocked SEC(".maps");
+
+/* tgid -> RSS in pages at fork or exec inside the window */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, XB_MAX_WAITERS);
+	__type(key, __u32);
+	__type(value, __u64);
+} born SEC(".maps");
+
+/*
+ * mm_struct::rss_stat: atomic_long_t count[] in a struct until 6.1, an
+ * array of percpu_counter since 6.2. Index 0 file, 1 anon, 3 shmem pages
+ * (2 is swap entries), stable since 4.5.
+ */
+struct mm_rss_stat___xb {
+	atomic_long_t count[4];
+};
+
+struct mm_struct___old {
+	struct mm_rss_stat___xb rss_stat;
+} __attribute__((preserve_access_index));
+
+struct percpu_counter___xb {
+	s64 count;
+} __attribute__((preserve_access_index));
+
+struct mm_struct___new {
+	struct percpu_counter___xb rss_stat[4];
+} __attribute__((preserve_access_index));
+
+/* Resident pages of @mm; the 6.2+ value lags by the per-CPU batches. */
+static __u64 mm_rss(struct mm_struct *mm)
+{
+	struct mm_struct___old *o = (void *)mm;
+	struct mm_struct___new *n = (void *)mm;
+	__s64 r;
+
+	if (bpf_core_field_exists(o->rss_stat))
+		r = BPF_CORE_READ(o, rss_stat.count[0].counter) +
+		    BPF_CORE_READ(o, rss_stat.count[1].counter) +
+		    BPF_CORE_READ(o, rss_stat.count[3].counter);
+	else
+		r = BPF_CORE_READ(n, rss_stat[0].count) +
+		    BPF_CORE_READ(n, rss_stat[1].count) +
+		    BPF_CORE_READ(n, rss_stat[3].count);
+	return r > 0 ? r : 0;
+}
 
 /* tid -> time it entered reclaim */
 struct {
@@ -283,6 +336,78 @@ int snapshot(struct bpf_iter__task *ctx)
 		return 0;	/* exited and accounted during this run */
 	read_counters(t, s);
 	s->has_base = 1;
+	return 0;
+}
+
+/* A new process with its own memory: remember its RSS (copied pages). */
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(handle_fork, struct task_struct *parent, struct task_struct *child)
+{
+	struct mm_struct *mm;
+	__u32 tgid;
+	__u64 rss;
+
+	if (!window_open || ignored(child))
+		return 0;
+	tgid = BPF_CORE_READ(child, tgid);
+	if (BPF_CORE_READ(child, pid) != tgid)
+		return 0;	/* a thread */
+	mm = BPF_CORE_READ(child, mm);
+	/* kernel thread, or vfork/CLONE_VM: the memory is the parent's */
+	if (!mm || mm == BPF_CORE_READ(parent, mm))
+		return 0;
+	rss = mm_rss(mm);
+	bpf_map_update_elem(&born, &tgid, &rss, BPF_ANY);
+	return 0;
+}
+
+/* exec: a new mm, its peak starts again */
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(handle_exec, struct task_struct *p)
+{
+	struct mm_struct *mm;
+	__u32 tgid;
+	__u64 rss;
+
+	if (!window_open || ignored(p))
+		return 0;
+	mm = BPF_CORE_READ(p, mm);
+	if (!mm)
+		return 0;
+	tgid = BPF_CORE_READ(p, tgid);
+	rss = mm_rss(mm);
+	bpf_map_update_elem(&born, &tgid, &rss, BPF_ANY);
+	return 0;
+}
+
+/*
+ * The last thread of a process exits; its mm is still there. Not loaded
+ * when the kernel has no taskstats (CONFIG_TASKSTATS=n).
+ */
+SEC("fentry/taskstats_exit")
+int BPF_PROG(handle_group_exit, struct task_struct *t, int group_dead)
+{
+	__u32 tgid = BPF_CORE_READ(t, tgid);
+	struct xb_why_proc *p;
+	struct mm_struct *mm;
+	__u64 *base, peak, hiwater;
+
+	if (!group_dead)
+		return 0;
+	base = bpf_map_lookup_elem(&born, &tgid);
+	if (!base)
+		return 0;
+	mm = BPF_CORE_READ(t, mm);
+	if (window_open && mm && !ignored(t)) {
+		peak = mm_rss(mm);
+		hiwater = BPF_CORE_READ(mm, hiwater_rss);
+		if (hiwater > peak)
+			peak = hiwater;
+		p = proc_of(t, tgid);
+		if (p && peak > *base)
+			p->exit_rss_growth = peak - *base;
+	}
+	bpf_map_delete_elem(&born, &tgid);
 	return 0;
 }
 

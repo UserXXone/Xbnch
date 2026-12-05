@@ -14,6 +14,10 @@ uses [Semantic Versioning](https://semver.org/).
   column (locks, vfork, ...). The I/O verdict uses only `IO-WAIT`, so a
   process stuck on a lock is no longer called an I/O bottleneck. JSON
   keeps `dstate_ns` (all uninterruptible sleep) and adds `iowait_ns`.
+- `xbnch why`: processes that start and end inside the window (a compiler
+  run by `make`, a short script) now show their peak RSS growth; before,
+  only processes alive at the end had one. The memory verdict can name
+  them.
 
 ## [0.1.0] - 2026-12-02
 

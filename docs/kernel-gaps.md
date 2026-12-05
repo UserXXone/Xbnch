@@ -56,8 +56,11 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
 - **Need:** memory growth of short-lived processes.
 - **Kernel:** `/proc/PID/status` (`VmRSS`, `VmHWM`) while alive; taskstats
   reports `hiwater_rss` at exit through netlink.
-- **xbnch:** reads `/proc` at the start and the end, so processes that exit
-  inside the window are missed (README "Known limits").
+- **xbnch:** reads `/proc` at the start and the end; since after 0.1.0 it
+  also reads the RSS at fork/exec and the peak (`hiwater_rss`) at
+  `taskstats_exit()` for processes that start and end inside the window.
+  `signal_struct::maxrss` was not usable: exec and fork carry the
+  parent's peak into it.
 - **Gap?** No. xbnch can read `mm->hiwater_rss` at `sched_process_exit` with
   CO-RE, or listen to taskstats. xbnch backlog.
 
@@ -70,6 +73,6 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
 ## Result
 
 No entry is a kernel gap strong enough for an RFC today (E2 is not
-triggered). Two come out as xbnch work instead: use `in_iowait` (2) and
+triggered). Two come out as xbnch work instead (both done after 0.1.0): use `in_iowait` (2) and
 `hiwater_rss` at exit (4). Entry 1 is the only kernel-side topic, and only
 after xbnch measures delayacct against its own tracing.
