@@ -170,20 +170,21 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 	__u32 key, next;
 	void *prev = NULL;
 
-	fprintf(f, "PID COMM CPU_NS RUNQ_NS DSTATE_NS RECLAIM_NS READ_BYTES WRITE_BYTES\n");
+	fprintf(f, "PID COMM CPU_NS RUNQ_NS DSTATE_NS RECLAIM_NS READ_BYTES WRITE_BYTES IOWAIT_NS\n");
 	while (!bpf_map_get_next_key(fd, prev, &next)) {
 		key = next;
 		prev = &key;
 		if (bpf_map_lookup_elem(fd, &key, &p))
 			continue;
-		fprintf(f, "%u %.*s %llu %llu %llu %llu %llu %llu\n", key,
+		fprintf(f, "%u %.*s %llu %llu %llu %llu %llu %llu %llu\n", key,
 			(int)sizeof(p.comm), p.comm,
 			(unsigned long long)p.cpu_ns,
 			(unsigned long long)p.runq_ns,
 			(unsigned long long)p.dstate_ns,
 			(unsigned long long)p.reclaim_ns,
 			(unsigned long long)p.read_bytes,
-			(unsigned long long)p.write_bytes);
+			(unsigned long long)p.write_bytes,
+			(unsigned long long)p.iowait_ns);
 	}
 	return 0;
 }

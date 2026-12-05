@@ -33,7 +33,8 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
   locks); README "Known limits" lists this.
 - **Kernel:** `task_struct::in_iowait` (`include/linux/sched.h`) marks
   sleeps in `io_schedule()`, which is exactly what PSI counts as I/O.
-- **xbnch:** counts all of D state as IO-WAIT.
+- **xbnch:** reads `in_iowait` at `sched_switch` and shows IO-WAIT and
+  D-OTHER separately (done after 0.1.0).
 - **Gap?** No. This is an xbnch improvement: read `in_iowait` at
   `sched_switch` and split IO-WAIT from other D-state time. Belongs in the
   xbnch backlog, not upstream.

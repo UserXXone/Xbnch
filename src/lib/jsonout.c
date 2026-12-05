@@ -191,6 +191,7 @@ static void write_row(json_writer_t *w, const struct xb_why_row *r)
 	jsonw_uint_field(w, "cpu_ns", r->st.cpu_ns);
 	jsonw_uint_field(w, "runq_ns", r->st.runq_ns);
 	jsonw_uint_field(w, "dstate_ns", r->st.dstate_ns);
+	jsonw_uint_field(w, "iowait_ns", r->st.iowait_ns);
 	jsonw_uint_field(w, "reclaim_ns", r->st.reclaim_ns);
 	jsonw_uint_field(w, "read_bytes", r->st.read_bytes);
 	jsonw_uint_field(w, "write_bytes", r->st.write_bytes);

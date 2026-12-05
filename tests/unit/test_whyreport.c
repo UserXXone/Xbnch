@@ -36,7 +36,8 @@ TEST(exact_layout_top_2)
 	rows[0].rss_growth = 12 << 20;
 	set(1, 812, "postgres");
 	rows[1].st.runq_ns = 6100 * (S / 1000);
-	rows[1].st.dstate_ns = 20 * (S / 1000);
+	rows[1].st.dstate_ns = 30 * (S / 1000);
+	rows[1].st.iowait_ns = 20 * (S / 1000);
 	set(2, 977, "nginx");
 	rows[2].st.runq_ns = 3410 * (S / 1000);
 	rows[2].st.cpu_ns = S;
@@ -45,9 +46,9 @@ TEST(exact_layout_top_2)
 	ASSERT_EQ_STR(render(&v, 4, 2, true),
 		"VERDICT: CPU contention: example.\n"
 		"\n"
-		"WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM\n"
-		"postgres             812     6.10 s     0.02 s     0.00 s\n"
-		"nginx                977     3.41 s     0.00 s     0.00 s\n"
+		"WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM\n"
+		"postgres             812     6.10 s     0.02 s     0.01 s     0.00 s\n"
+		"nginx                977     3.41 s     0.00 s     0.00 s     0.00 s\n"
 		"\n"
 		"CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH\n"
 		"cc1                 4302     9.80 s    1.2 MiB  412.1 KiB   +12.0 MiB\n"
@@ -67,7 +68,7 @@ TEST(zero_rows_skipped_and_top_zero_means_all)
 	ASSERT_EQ_STR(render(&v, 3, 0, true),
 		"VERDICT: No significant bottleneck found.\n"
 		"\n"
-		"WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM\n"
+		"WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM\n"
 		"\n"
 		"CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH\n"
 		"c                      3     2.00 s        0 B        0 B         0 B\n"
@@ -86,7 +87,7 @@ TEST(io_verdict_sorts_consuming_by_disk_bytes)
 	ASSERT_EQ_STR(render(&v, 2, 0, true),
 		"VERDICT: I/O wait: example.\n"
 		"\n"
-		"WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM\n"
+		"WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM\n"
 		"\n"
 		"CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH\n"
 		"dd                    11     0.00 s        0 B    5.0 GiB         0 B\n"
@@ -102,7 +103,7 @@ TEST(no_psi_note_follows_verdict)
 		"VERDICT: No significant bottleneck found.\n"
 		"PSI unavailable: verdict based on BPF data only\n"
 		"\n"
-		"WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM\n"
+		"WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM\n"
 		"\n"
 		"CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH\n");
 }

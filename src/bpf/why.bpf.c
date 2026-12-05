@@ -11,7 +11,9 @@
  *
  * Two waits have no counter and are traced: uninterruptible sleep
  * (sched_switch out in TASK_UNINTERRUPTIBLE until sched_wakeup) and
- * reclaim stalls (mm_vmscan_{direct,memcg}_reclaim_begin/end).
+ * reclaim stalls (mm_vmscan_{direct,memcg}_reclaim_begin/end). A sleep
+ * with task_struct::in_iowait set (io_schedule(), what PSI counts as
+ * I/O) is I/O wait; other uninterruptible sleeps (locks, vfork) are not.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
@@ -77,12 +79,18 @@ struct {
 	__type(value, struct xb_why_totals);
 } totals SEC(".maps");
 
-/* tid -> time it went to sleep uninterruptibly */
+struct block {
+	__u64 ts;	/* went to sleep uninterruptibly */
+	__u32 io;	/* in_iowait was set */
+	__u32 pad;
+};
+
+/* tid -> the uninterruptible sleep it is in */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, XB_MAX_WAITERS);
 	__type(key, __u32);
-	__type(value, __u64);
+	__type(value, struct block);
 } blocked SEC(".maps");
 
 /* tid -> time it entered reclaim */
@@ -138,35 +146,59 @@ static struct xb_why_totals *get_totals(void)
 	return bpf_map_lookup_elem(&totals, &key);
 }
 
+/* The part of a wait that started at @ts and ends at @now inside the window. */
+static __u64 in_window(__u64 ts, __u64 now)
+{
+	return delta(now, ts > window_start_ns ? ts : window_start_ns);
+}
+
 /*
- * Close a wait of @t that started at the time stored in @map (if any):
- * only the part inside the window counts. Returns the waited ns.
+ * Close a wait of @t that started at the time stored in @map (if any).
+ * Returns the waited ns inside the window.
  */
 static __u64 end_wait(void *map, struct task_struct *t, __u64 now)
 {
 	__u32 tid = BPF_CORE_READ(t, pid);
-	__u64 *ts, from;
+	__u64 *ts, ns;
 
 	ts = bpf_map_lookup_elem(map, &tid);
 	if (!ts)
 		return 0;
-	from = *ts > window_start_ns ? *ts : window_start_ns;
+	ns = in_window(*ts, now);
 	bpf_map_delete_elem(map, &tid);
-	return delta(now, from);
+	return ns;
 }
 
-static void add_dstate(struct task_struct *t, __u64 ns)
+/* Close the uninterruptible sleep of @t, if any, and charge it. */
+static void end_block(struct task_struct *t, __u64 now)
 {
-	struct xb_why_totals *tot = get_totals();
+	struct xb_why_totals *tot;
 	struct xb_why_proc *p;
+	__u32 tid = BPF_CORE_READ(t, pid);
+	struct block *b;
+	__u64 ns;
+	bool io;
 
+	b = bpf_map_lookup_elem(&blocked, &tid);
+	if (!b)
+		return;
+	ns = in_window(b->ts, now);
+	io = b->io;
+	bpf_map_delete_elem(&blocked, &tid);
 	if (!ns)
 		return;
-	if (tot)
+	tot = get_totals();
+	if (tot) {
 		tot->dstate_ns += ns;
+		if (io)
+			tot->iowait_ns += ns;
+	}
 	p = proc_of(t, BPF_CORE_READ(t, tgid));
-	if (p)
-		__sync_fetch_and_add(&p->dstate_ns, ns);
+	if (!p)
+		return;
+	__sync_fetch_and_add(&p->dstate_ns, ns);
+	if (io)
+		__sync_fetch_and_add(&p->iowait_ns, ns);
 }
 
 static void add_reclaim(struct task_struct *t, __u64 ns)
@@ -235,7 +267,7 @@ int snapshot(struct bpf_iter__task *ctx)
 		account(t);
 		/* still waiting at the end: count the part inside the window */
 		if (!ignored(t)) {
-			add_dstate(t, end_wait(&blocked, t, now));
+			end_block(t, now);
 			add_reclaim(t, end_wait(&reclaim, t, now));
 		}
 		return 0;
@@ -271,8 +303,8 @@ SEC("tp_btf/sched_switch")
 int BPF_PROG(handle_switch, bool preempt, struct task_struct *prev,
 	     struct task_struct *next)
 {
+	struct block b = {};
 	unsigned int state;
-	__u64 now;
 	__u32 tid;
 
 	if (!window_open)
@@ -283,8 +315,13 @@ int BPF_PROG(handle_switch, bool preempt, struct task_struct *prev,
 	if (ignored(prev))
 		return 0;
 	tid = BPF_CORE_READ(prev, pid);
-	now = bpf_ktime_get_ns();
-	bpf_map_update_elem(&blocked, &tid, &now, BPF_ANY);
+	b.ts = bpf_ktime_get_ns();
+	/* set by io_schedule() around the schedule() that switches out here */
+	if (bpf_core_field_exists(prev->in_iowait))
+		b.io = BPF_CORE_READ_BITFIELD_PROBED(prev, in_iowait);
+	else
+		b.io = 1;	/* unknown: count as I/O, as before */
+	bpf_map_update_elem(&blocked, &tid, &b, BPF_ANY);
 	return 0;
 }
 
@@ -292,7 +329,7 @@ SEC("tp_btf/sched_wakeup")
 int BPF_PROG(handle_wakeup, struct task_struct *p)
 {
 	if (window_open)
-		add_dstate(p, end_wait(&blocked, p, bpf_ktime_get_ns()));
+		end_block(p, bpf_ktime_get_ns());
 	return 0;
 }
 

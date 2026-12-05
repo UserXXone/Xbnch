@@ -160,7 +160,7 @@ TEST(why_cpu_verdict)
 		"\"pcomm\":\"make\"}},\"psi\":{\"available\":true,\"some_pct\":"
 		"{\"cpu\":62.0,\"io\":0.0,\"memory\":0.5}},\"processes\":[{\"pid\":4302,"
 		"\"comm\":\"cc1\",\"ppid\":4211,\"pcomm\":\"make\",\"cpu_ns\":9800000000,"
-		"\"runq_ns\":0,\"dstate_ns\":0,\"reclaim_ns\":0,\"read_bytes\":1258291,"
+		"\"runq_ns\":0,\"dstate_ns\":0,\"iowait_ns\":0,\"reclaim_ns\":0,\"read_bytes\":1258291,"
 		"\"write_bytes\":422000,\"rss_growth_bytes\":12582912}],\"dropped\":0}");
 }
 
@@ -182,7 +182,7 @@ TEST(why_without_psi_has_no_percentages)
 		"{\"verdict\":{\"resource\":\"none\",\"text\":\"No significant "
 		"bottleneck found.\",\"culprit\":null},\"psi\":{\"available\":false},"
 		"\"processes\":[{\"pid\":1,\"comm\":\"init\",\"ppid\":0,\"pcomm\":\"\","
-		"\"cpu_ns\":5,\"runq_ns\":0,\"dstate_ns\":0,\"reclaim_ns\":0,"
+		"\"cpu_ns\":5,\"runq_ns\":0,\"dstate_ns\":0,\"iowait_ns\":0,\"reclaim_ns\":0,"
 		"\"read_bytes\":0,\"write_bytes\":0,\"rss_growth_bytes\":-3}],"
 		"\"dropped\":7}");
 }

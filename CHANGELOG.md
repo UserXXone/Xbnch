@@ -5,6 +5,16 @@ All notable changes to xbnch are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `xbnch why`: uninterruptible sleep is split into `IO-WAIT` (the task
+  slept in `io_schedule()`, as PSI counts I/O) and the new `D-OTHER`
+  column (locks, vfork, ...). The I/O verdict uses only `IO-WAIT`, so a
+  process stuck on a lock is no longer called an I/O bottleneck. JSON
+  keeps `dstate_ns` (all uninterruptible sleep) and adds `iowait_ns`.
+
 ## [0.1.0] - 2026-12-02
 
 First release.

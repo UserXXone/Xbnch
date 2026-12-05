@@ -13,7 +13,8 @@
 struct xb_why_proc {
 	__u64 cpu_ns;		/* CPU time */
 	__u64 runq_ns;		/* runnable, waiting for a CPU */
-	__u64 dstate_ns;	/* uninterruptible sleep */
+	__u64 dstate_ns;	/* uninterruptible sleep, I/O included */
+	__u64 iowait_ns;	/* the part of dstate_ns spent in io_schedule() */
 	__u64 reclaim_ns;	/* direct and memcg reclaim */
 	__u64 read_bytes;
 	__u64 write_bytes;
@@ -24,6 +25,7 @@ struct xb_why_proc {
 /* System-wide totals, per CPU, including processes not in the table. */
 struct xb_why_totals {
 	__u64 dstate_ns;
+	__u64 iowait_ns;
 	__u64 reclaim_ns;
 	__u64 dropped;		/* updates lost because the table was full */
 };

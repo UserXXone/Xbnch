@@ -163,8 +163,8 @@ $ sudo xbnch syscalls --json -o res.json -- ls > /dev/null; jq '.syscalls[0]' re
 ## `xbnch why`
 
 Sample the system (10 s by default) and get a one-line verdict backed by
-two tables: who waited (for a CPU, in uninterruptible sleep, in memory
-reclaim) and who used the most (CPU time, disk bytes, RSS growth).
+two tables: who waited (for a CPU, for I/O, in other uninterruptible
+sleep, in memory reclaim) and who used the most (CPU time, disk bytes, RSS growth).
 
 Six busy threads on a 3-CPU machine (the test load generator
 `build/tests/why_workload --cpu 6`):
@@ -172,37 +172,50 @@ Six busy threads on a 3-CPU machine (the test load generator
 ```
 $ sudo xbnch why -d 5 --top 3
 Sampling the system for 5.0 s ...
-Sampled 5.03 s.
-VERDICT: CPU contention: 'why_workload' (pid 423351, parent 'bash' pid 423349) used 2.9 of 3 CPUs; 26 processes waited 18.2 s for a CPU (PSI cpu 97%).
+Sampled 5.25 s.
+VERDICT: CPU contention: 'why_workload' (pid 881304, parent 'bash' pid 881303) used 2.9 of 3 CPUs; 25 processes waited 20.1 s for a CPU (PSI cpu 95%).
 
-WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM
-why_workload      423351    15.59 s     0.00 s     0.00 s
-claude              9123     2.60 s     0.00 s     0.00 s
-kworker/u8:4      404120     0.01 s     0.00 s     0.00 s
+WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM
+why_workload      881304    16.12 s     0.00 s     0.00 s     0.00 s
+claude              9123     3.91 s     0.00 s     0.00 s     0.00 s
+sshd              881313     0.02 s     0.00 s     0.00 s     0.00 s
 
 CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH
-why_workload      423351    14.49 s        0 B        0 B         0 B
-claude              9123     0.54 s        0 B    8.0 KiB    -4.6 MiB
-sshd              423360     0.02 s        0 B        0 B    +9.6 MiB
+why_workload      881304    15.13 s        0 B        0 B         0 B
+claude              9123     0.52 s        0 B        0 B  +616.0 KiB
+sshd              881313     0.06 s        0 B    4.0 KiB         0 B
 ```
 
 Synchronous direct writes (`why_workload --io FILE`):
 
 ```
-$ sudo xbnch why -d 5 --top 3
+$ sudo xbnch why -d 5 --top 1
 Sampling the system for 5.0 s ...
-Sampled 5.02 s.
-VERDICT: I/O wait: 2 processes spent 3.4 s in uninterruptible sleep (PSI io 49%); top disk user 'why_workload' (pid 423363, parent 'bash' pid 423349) read 161.4 MiB, wrote 161.4 MiB.
+Sampled 5.01 s.
+VERDICT: I/O wait: 3 processes waited 3.7 s for I/O (PSI io 45%); top disk user 'why_workload' (pid 881345, parent 'bash' pid 881344) read 135.3 MiB, wrote 135.3 MiB.
 
-WAITING              PID   CPU-WAIT    IO-WAIT    RECLAIM
-why_workload      423363     0.02 s     3.44 s     0.00 s
-rcu_preempt           17     0.01 s     0.00 s     0.00 s
-claude              9123     0.01 s     0.00 s     0.00 s
+WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM
+why_workload      881345     0.03 s     3.74 s     0.00 s     0.00 s
 
 CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH
-why_workload      423363     1.54 s  161.4 MiB  161.4 MiB         0 B
-systemd-journal    63205     0.00 s        0 B  124.0 KiB         0 B
-jbd2/dm-0-8          378     0.00 s        0 B   24.0 KiB         0 B
+why_workload      881345     1.23 s  135.3 MiB  135.3 MiB         0 B
+```
+
+A process that sleeps uninterruptibly without doing I/O (here a parent
+waiting for its vfork child, `why_workload --vfork 10`) shows up under
+`D-OTHER` and is not called an I/O bottleneck:
+
+```
+$ sudo xbnch why -d 5 --top 1
+Sampling the system for 5.0 s ...
+Sampled 5.02 s.
+VERDICT: No significant bottleneck found (PSI cpu 0% io 0% memory 0%); busiest: 'claude' (pid 9123, parent 'tmux: server' pid 9122) used 0.1 CPUs.
+
+WAITING              PID   CPU-WAIT    IO-WAIT    D-OTHER    RECLAIM
+why_workload      881351     0.00 s     0.00 s     4.66 s     0.00 s
+
+CONSUMING            PID   CPU-TIME    DISK-RD    DISK-WR  RSS-GROWTH
+claude              9123     0.60 s        0 B        0 B    -4.2 MiB
 ```
 
 Ctrl+C ends the window early. `--top N` sets the rows per table, `-o FILE`
@@ -218,7 +231,7 @@ passes, the verdict is `No significant bottleneck found`.
 | Resource | PSI "some" | Measured waiting, average tasks |
 |---|---|---|
 | CPU | >= 10 % | >= 0.5 (time runnable but not running) |
-| I/O | >= 10 % | >= 0.5 (time in uninterruptible sleep) |
+| I/O | >= 10 % | >= 0.5 (time waiting for I/O, `IO-WAIT`) |
 | Memory | >= 10 % | >= 0.1 (time in reclaim; only part of a memory stall) |
 | any, without PSI | not used | >= 1.0 |
 
@@ -236,13 +249,17 @@ thresholds are in `src/lib/verdict.h`.
   read by a BPF task iterator at the start and the end of the window; a
   thread that exits in between is counted when it exits. Nothing runs on
   the scheduler hot path for these.
-- Uninterruptible sleep is traced from `sched_switch` to `sched_wakeup`,
-  reclaim stalls from `mm_vmscan_{direct,memcg}_reclaim_begin/end`.
+- Uninterruptible sleep is traced from `sched_switch` to `sched_wakeup`.
+  It is I/O wait (`IO-WAIT`) when the task went to sleep in
+  `io_schedule()` (`task_struct::in_iowait`, the same test PSI uses for
+  I/O); everything else is `D-OTHER` (mutexes, vfork, some file system
+  waits). Reclaim stalls from `mm_vmscan_{direct,memcg}_reclaim_begin/end`.
 
 ### Known limits
 
-- Uninterruptible sleep is usually disk I/O, but not always (NFS, some
-  locks); the `IO-WAIT` column is all uninterruptible sleep.
+- `IO-WAIT` is only what the kernel marks as I/O wait. A task blocked on a
+  lock held by another task doing I/O (for example the journal) is
+  `D-OTHER`, although it waits for I/O indirectly.
 - RSS growth is shown only for processes alive at the end of the window.
 - CPU wait needs `CONFIG_SCHED_INFO` and disk bytes
   `CONFIG_TASK_IO_ACCOUNTING`; both are on in the usual distribution

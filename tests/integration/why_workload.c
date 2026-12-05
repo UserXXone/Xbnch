@@ -6,16 +6,21 @@
  *   --io FILE      O_DIRECT|O_DSYNC 4 KiB writes and reads for --time s
  *   --mem MB       touch MB of anonymous memory for --time seconds
  *   --switch N     two threads ping-pong one byte over pipes N times
+ *   --vfork N      N times: a vfork-style child sleeps --time / N seconds
+ *                  while the parent waits uninterruptibly, not for I/O
  *   --time S       duration (default 3)
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 static double duration = 3;
 
@@ -145,6 +150,37 @@ static int run_switch(long n)
 	return 0;
 }
 
+static int vfork_child(void *arg)
+{
+	double s = *(double *)arg;
+	struct timespec ts = { (time_t)s, (long)((s - (time_t)s) * 1e9) };
+
+	nanosleep(&ts, NULL);
+	_exit(0);
+}
+
+/*
+ * CLONE_VFORK: the parent sleeps in TASK_KILLABLE (uninterruptible) until
+ * the child exits, without io_schedule().
+ */
+static int run_vfork(int n)
+{
+	static char stack[64 << 10] __attribute__((aligned(16)));
+	double each = duration / n;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		pid_t pid = clone(vfork_child, stack + sizeof(stack),
+				  CLONE_VM | CLONE_VFORK | SIGCHLD, &each);
+
+		if (pid < 0 || waitpid(pid, NULL, 0) != pid) {
+			perror("clone");
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = NULL, *arg = NULL;
@@ -159,7 +195,7 @@ int main(int argc, char **argv)
 		}
 	}
 	if (!mode) {
-		fprintf(stderr, "usage: why_workload --cpu N|--threads N|--io FILE|--mem MB|--switch N [--time S]\n");
+		fprintf(stderr, "usage: why_workload --cpu N|--threads N|--io FILE|--mem MB|--switch N|--vfork N [--time S]\n");
 		return 2;
 	}
 	if (!strcmp(mode, "--cpu"))
@@ -172,6 +208,8 @@ int main(int argc, char **argv)
 		return run_mem(atol(arg));
 	if (!strcmp(mode, "--switch"))
 		return run_switch(atol(arg));
+	if (!strcmp(mode, "--vfork"))
+		return run_vfork(atoi(arg));
 	fprintf(stderr, "unknown mode %s\n", mode);
 	return 2;
 }

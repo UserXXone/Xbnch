@@ -12,6 +12,13 @@ static __u64 wait_total(const struct xb_why_row *r)
 	return r->st.runq_ns + r->st.dstate_ns + r->st.reclaim_ns;
 }
 
+/* Uninterruptible sleep that was not I/O wait (locks, vfork, ...). */
+static __u64 other_dstate(const struct xb_why_row *r)
+{
+	return r->st.dstate_ns > r->st.iowait_ns ?
+	       r->st.dstate_ns - r->st.iowait_ns : 0;
+}
+
 static __u64 disk_total(const struct xb_why_row *r)
 {
 	return r->st.read_bytes + r->st.write_bytes;
@@ -82,7 +89,7 @@ static double secs(__u64 ns)
 void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		  size_t n, int top, bool psi_ok)
 {
-	char b1[32], b2[32], b3[32];
+	char b1[32], b2[32], b3[32], b4[32];
 	size_t i, shown;
 
 	fprintf(f, "VERDICT: %s\n", v->text);
@@ -90,18 +97,19 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		fprintf(f, "PSI unavailable: verdict based on BPF data only\n");
 
 	xb_why_sort_waiting(rows, n);
-	fprintf(f, "\n%-18s%6s%11s%11s%11s\n", "WAITING", "PID", "CPU-WAIT",
-		"IO-WAIT", "RECLAIM");
+	fprintf(f, "\n%-18s%6s%11s%11s%11s%11s\n", "WAITING", "PID",
+		"CPU-WAIT", "IO-WAIT", "D-OTHER", "RECLAIM");
 	for (i = 0, shown = 0; i < n && (!top || shown < (size_t)top); i++) {
 		const struct xb_why_row *r = &rows[i];
 
 		if (!wait_total(r))
 			continue;
 		snprintf(b1, sizeof(b1), "%.2f s", secs(r->st.runq_ns));
-		snprintf(b2, sizeof(b2), "%.2f s", secs(r->st.dstate_ns));
-		snprintf(b3, sizeof(b3), "%.2f s", secs(r->st.reclaim_ns));
-		fprintf(f, "%-18.15s%6u%11s%11s%11s\n", r->st.comm, r->pid,
-			b1, b2, b3);
+		snprintf(b2, sizeof(b2), "%.2f s", secs(r->st.iowait_ns));
+		snprintf(b3, sizeof(b3), "%.2f s", secs(other_dstate(r)));
+		snprintf(b4, sizeof(b4), "%.2f s", secs(r->st.reclaim_ns));
+		fprintf(f, "%-18.15s%6u%11s%11s%11s%11s\n", r->st.comm, r->pid,
+			b1, b2, b3, b4);
 		shown++;
 	}
 
@@ -110,7 +118,6 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		"CPU-TIME", "DISK-RD", "DISK-WR", "RSS-GROWTH");
 	for (i = 0, shown = 0; i < n && (!top || shown < (size_t)top); i++) {
 		const struct xb_why_row *r = &rows[i];
-		char b4[32];
 
 		if (!consumes(r))
 			continue;

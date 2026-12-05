@@ -50,7 +50,7 @@ static __u64 wait_ns(const struct xb_why_row *r, int res)
 	case XB_RES_CPU:
 		return r->st.runq_ns;
 	case XB_RES_IO:
-		return r->st.dstate_ns;
+		return r->st.iowait_ns;	/* what PSI io counts, too */
 	default:
 		return r->st.reclaim_ns;
 	}
@@ -80,9 +80,9 @@ static __s64 score_growth(const struct xb_why_row *r)
 	return r->rss_growth;
 }
 
-static __s64 score_dstate(const struct xb_why_row *r)
+static __s64 score_iowait(const struct xb_why_row *r)
 {
-	return r->st.dstate_ns;
+	return r->st.iowait_ns;
 }
 
 static __s64 score_reclaim(const struct xb_why_row *r)
@@ -196,7 +196,7 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 	 * waiting most for I/O is also stuck in reclaim, memory is the cause.
 	 */
 	if (best == XB_RES_IO && pass[XB_RES_MEM]) {
-		long w = top(in, score_dstate);
+		long w = top(in, score_iowait);
 
 		if (w >= 0 && in->rows[w].st.reclaim_ns)
 			best = XB_RES_MEM;
@@ -218,7 +218,7 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 		put_psi(&b, in, best);
 		break;
 	case XB_RES_IO:
-		put(&b, "I/O wait: %u process%s spent %.1f s in uninterruptible sleep",
+		put(&b, "I/O wait: %u process%s waited %.1f s for I/O",
 		    nwait[best], plural(nwait[best]), total[best] / NS_PER_SEC);
 		put_psi(&b, in, best);
 		out->culprit = top(in, score_disk);
@@ -230,11 +230,11 @@ void xb_verdict(const struct xb_why_input *in, struct xb_verdict *out)
 			    xb_fmt_bytes(c->st.read_bytes, sz[0], sizeof(sz[0])),
 			    xb_fmt_bytes(c->st.write_bytes, sz[1], sizeof(sz[1])));
 		} else {
-			out->culprit = top(in, score_dstate);
+			out->culprit = top(in, score_iowait);
 			c = &in->rows[out->culprit];
 			put(&b, "; most affected: ");
 			put_proc(&b, c);
-			put(&b, " waited %.1f s", c->st.dstate_ns / NS_PER_SEC);
+			put(&b, " waited %.1f s", c->st.iowait_ns / NS_PER_SEC);
 		}
 		break;
 	default:

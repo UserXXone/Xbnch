@@ -36,6 +36,13 @@ static struct xb_why_row *add(__u32 pid, const char *comm, __u32 ppid,
 	return r;
 }
 
+/* @ns of uninterruptible sleep, all of it in io_schedule() */
+static void io_wait(struct xb_why_row *r, __u64 ns)
+{
+	r->st.dstate_ns = ns;
+	r->st.iowait_ns = ns;
+}
+
 static void run(void)
 {
 	xb_verdict(&in, &v);
@@ -74,16 +81,16 @@ TEST(io_wait_names_top_disk_user)
 	reset();
 	struct xb_why_row *dd = add(812, "dd", 700, "bash");
 
-	dd->st.dstate_ns = 7 * S;
+	io_wait(dd, 7 * S);
 	dd->st.write_bytes = 1288490189;	/* 1.2 GiB */
-	add(9, "jbd2/sda1-8", 2, "kthreadd")->st.dstate_ns = 12 * (S / 10);
+	io_wait(add(9, "jbd2/sda1-8", 2, "kthreadd"), 12 * (S / 10));
 	add(10, "cat", 700, "bash")->st.read_bytes = 4 * MiB;
 	in.psi_some_pct[XB_RES_IO] = 45;
 	run();
 	ASSERT_EQ_INT(v.res, XB_RES_IO);
 	ASSERT_EQ_INT(v.culprit, 0);
 	ASSERT_EQ_STR(v.text,
-		"I/O wait: 2 processes spent 8.2 s in uninterruptible sleep "
+		"I/O wait: 2 processes waited 8.2 s for I/O "
 		"(PSI io 45%); top disk user 'dd' (pid 812, parent 'bash' "
 		"pid 700) read 0 B, wrote 1.2 GiB.");
 }
@@ -91,14 +98,14 @@ TEST(io_wait_names_top_disk_user)
 TEST(io_wait_without_disk_bytes_names_top_waiter)
 {
 	reset();
-	add(1, "nfs-client", 0, "")->st.dstate_ns = 3 * S;
-	add(2, "app", 0, "")->st.dstate_ns = 5 * S;
+	io_wait(add(1, "nfs-client", 0, ""), 3 * S);
+	io_wait(add(2, "app", 0, ""), 5 * S);
 	in.psi_some_pct[XB_RES_IO] = 30;
 	run();
 	ASSERT_EQ_INT(v.res, XB_RES_IO);
 	ASSERT_EQ_INT(v.culprit, 1);
 	ASSERT_EQ_STR(v.text,
-		"I/O wait: 2 processes spent 8.0 s in uninterruptible sleep "
+		"I/O wait: 2 processes waited 8.0 s for I/O "
 		"(PSI io 30%); most affected: 'app' (pid 2) waited 5.0 s.");
 }
 
@@ -170,13 +177,39 @@ TEST(memory_has_lower_wait_threshold)
 	ASSERT_EQ_INT(v.res, -1);
 }
 
+TEST(uninterruptible_sleep_without_io_is_not_io)
+{
+	/* lock or vfork waits: D state, not in io_schedule(), PSI io idle */
+	reset();
+	add(1, "app", 0, "")->st.dstate_ns = 8 * S;
+	in.psi_some_pct[XB_RES_IO] = 0;
+	run();
+	ASSERT_EQ_INT(v.res, -1);
+
+	/* same without PSI: BPF alone must not call it I/O either */
+	in.psi_ok = false;
+	run();
+	ASSERT_EQ_INT(v.res, -1);
+
+	/* only the io_schedule() part counts toward I/O wait */
+	reset();
+	add(1, "app", 0, "")->st.dstate_ns = 8 * S;
+	rows[0].st.iowait_ns = 6 * S;
+	in.psi_some_pct[XB_RES_IO] = 30;
+	run();
+	ASSERT_EQ_INT(v.res, XB_RES_IO);
+	ASSERT_EQ_STR(v.text,
+		"I/O wait: 1 process waited 6.0 s for I/O (PSI io 30%); "
+		"most affected: 'app' (pid 1) waited 6.0 s.");
+}
+
 TEST(swapping_is_memory_not_io)
 {
 	/* swap-in: more I/O stall than memory stall, same process */
 	reset();
 	struct xb_why_row *m = add(7, "memtouch", 0, "");
 
-	m->st.dstate_ns = 20 * S;
+	io_wait(m, 20 * S);
 	m->st.reclaim_ns = 8 * S;
 	m->st.read_bytes = 500ULL << 20;
 	in.psi_some_pct[XB_RES_IO] = 45;
@@ -187,7 +220,7 @@ TEST(swapping_is_memory_not_io)
 
 	/* a separate disk writer next to a little reclaim stays I/O */
 	reset();
-	add(7, "dd", 0, "")->st.dstate_ns = 20 * S;
+	io_wait(add(7, "dd", 0, ""), 20 * S);
 	rows[0].st.write_bytes = 1ULL << 30;
 	add(8, "java", 0, "")->st.reclaim_ns = 2 * S;
 	in.psi_some_pct[XB_RES_IO] = 45;
@@ -269,7 +302,7 @@ TEST(highest_psi_wins_ties_go_cpu_io_mem)
 	reset();
 	/* different processes: no swap-in link between I/O and memory */
 	add(1, "a", 0, "")->st.runq_ns = 10 * S;
-	add(2, "b", 0, "")->st.dstate_ns = 10 * S;
+	io_wait(add(2, "b", 0, ""), 10 * S);
 	add(3, "c", 0, "")->st.reclaim_ns = 10 * S;
 	in.psi_some_pct[XB_RES_CPU] = 20;
 	in.psi_some_pct[XB_RES_IO] = 30;

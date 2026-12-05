@@ -55,8 +55,8 @@ partial interval with a complete line.
    "culprit":{"pid":4302,"comm":"cc1","ppid":4211,"pcomm":"make"}},
  "psi":{"available":true,"some_pct":{"cpu":62.0,"io":0.0,"memory":0.0}},
  "processes":[{"pid":4302,"comm":"cc1","ppid":4211,"pcomm":"make",
-   "cpu_ns":9800000000,"runq_ns":0,"dstate_ns":0,"reclaim_ns":0,
-   "read_bytes":1258291,"write_bytes":422000,"rss_growth_bytes":12582912}],
+   "cpu_ns":9800000000,"runq_ns":0,"dstate_ns":0,"iowait_ns":0,
+   "reclaim_ns":0,"read_bytes":1258291,"write_bytes":422000,"rss_growth_bytes":12582912}],
  "dropped":0}
 ```
 
@@ -64,6 +64,10 @@ partial interval with a complete line.
   `verdict.text` is the sentence of the text output.
 - `verdict.culprit` is `null` when no process is named.
 - `psi.some_pct` is absent when `psi.available` is false.
+- `dstate_ns` is all uninterruptible sleep; `iowait_ns` is the part of it
+  spent waiting for I/O (the `IO-WAIT` column). `D-OTHER` in the text
+  output is `dstate_ns - iowait_ns`. `iowait_ns` was added after 0.1.0;
+  the schema number stays 1 because no field changed meaning.
 - `processes` holds the top `--top` rows of the WAITING table and of the
   CONSUMING table (all rows with `--top 0`), in WAITING order (total of
   `runq_ns`, `dstate_ns` and `reclaim_ns`, descending). Rows with no waiting

@@ -34,7 +34,7 @@ check_range() {
 
 # raw PID COLUMN: value from the --raw output in $tmp/out (1 = PID)
 raw() { awk -v p="$1" -v c="$2" '$1 == p { print $c }' "$tmp/out"; }
-CPU=3 RUNQ=4 DSTATE=5 RECLAIM=6 RD=7 WR=8
+CPU=3 RUNQ=4 DSTATE=5 RECLAIM=6 RD=7 WR=8 IOWAIT=9
 MS=1000000
 
 # wait_for FILE PATTERN SECONDS
@@ -99,6 +99,19 @@ wait $wpid
 wait $xpid
 v=$(raw $wpid $DSTATE)
 check_range "O_DIRECT writer: uninterruptible ms" "$((${v:-0} / MS))" 1000 4000
+io=$(raw $wpid $IOWAIT)
+check_range "O_DIRECT writer: I/O wait is most of it, in %" \
+	"$((${io:-0} * 100 / (${v:-0} + 1)))" 50 100
+
+# a parent waiting for its vfork child: uninterruptible, but not I/O
+sample 4
+"$W" --vfork 4 --time 2 & wpid=$!
+wait $wpid
+wait $xpid
+v=$(raw $wpid $DSTATE)
+check_range "vfork parent: uninterruptible ms" "$((${v:-0} / MS))" 1500 2500
+v=$(raw $wpid $IOWAIT)
+check_range "vfork parent: I/O wait ms" "$((${v:-0} / MS))" 0 50
 
 # idle kernel threads (TASK_IDLE) must not count as waiting
 "$XBNCH" why --raw -d 2 > "$tmp/out" 2> "$tmp/err"
