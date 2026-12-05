@@ -31,7 +31,11 @@ $c -e DEBUG_INFO -d DEBUG_INFO_REDUCED -d DEBUG_INFO_SPLIT \
    -e VIRTIO -e VIRTIO_PCI -e VIRTIO_CONSOLE -e VIRTIO_BLK \
    -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e 9P_FS_POSIX_ACL \
    -e DEVTMPFS -e DEVTMPFS_MOUNT -e TMPFS -e OVERLAY_FS
+# fentry (exit RSS of short processes) needs the function tracer: on for
+# 6.x, off for 5.15 so the fallback without it is tested too.
+case $v in 5.*) ;; *) $c -e FUNCTION_TRACER ;; esac
 make -s olddefconfig
+case $v in 5.*) ;; *) grep -q '^CONFIG_FUNCTION_TRACER=y' .config ;; esac
 for o in DEBUG_INFO_BTF PSI SCHED_INFO TASK_IO_ACCOUNTING 9P_FS NET_9P_VIRTIO; do
 	grep -q "^CONFIG_$o=y" .config || { echo "missing CONFIG_$o" >&2; exit 1; }
 done

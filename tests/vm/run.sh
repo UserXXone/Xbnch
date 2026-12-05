@@ -33,10 +33,19 @@ echo "$out" | grep -q '^VERDICT: '
 
 echo "== why: RSS growth of a process that starts and ends in the window"
 ( sleep 1.5; "$WL" --mem 64 --time 0.3 ) &
-out=$("$X" why --raw -d 4)
+err=$(mktemp)
+out=$("$X" why --raw -d 4 2> "$err")
 wait
+cat "$err"
 mib=$(echo "$out" | awk '$2 == "why_workload" { m = $10 } END { printf "%d", m / 1048576 }')
 echo "exit RSS growth: $mib MiB"
-[ "$mib" -ge 60 ] && [ "$mib" -le 100 ]
+# (explicit checks: set -e ignores "! cmd" and the left side of "&&")
+case $(uname -r) in
+5.*)	# built without CONFIG_FUNCTION_TRACER: runs, says so, no value
+	grep -q 'note: cannot trace taskstats_exit' "$err"
+	if [ "$mib" -ne 0 ]; then echo "want 0 MiB" >&2; exit 1; fi ;;
+*)	if grep -q 'taskstats_exit' "$err"; then echo "exit hook missing" >&2; exit 1; fi
+	if [ "$mib" -lt 60 ] || [ "$mib" -gt 100 ]; then echo "want 60..100 MiB" >&2; exit 1; fi ;;
+esac
 
 echo "vm smoke tests passed"

@@ -263,7 +263,8 @@ thresholds are in `src/lib/verdict.h`.
 - RSS growth is the RSS at the end minus the RSS at the start. A process
   that starts (fork or exec) and ends inside the window shows its peak RSS
   growth instead, read just before its memory is freed (needs
-  `CONFIG_TASKSTATS`, on in the usual distribution kernels). A process
+  `CONFIG_TASKSTATS` and `CONFIG_FUNCTION_TRACER`, on in the usual
+  distribution kernels; xbnch prints a note otherwise). A process
   that was already running and ends inside the window shows none.
 - CPU wait needs `CONFIG_SCHED_INFO` and disk bytes
   `CONFIG_TASK_IO_ACCOUNTING`; both are on in the usual distribution

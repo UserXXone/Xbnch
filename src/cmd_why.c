@@ -177,6 +177,18 @@ static bool kernel_has_func(const char *name)
 	return found;
 }
 
+/*
+ * Attach @prog, which may fail on some kernels (fentry needs ftrace),
+ * without libbpf's warnings. Returns whether it is attached.
+ */
+static bool attach_optional(struct bpf_program *prog, struct bpf_link **link)
+{
+	libbpf_set_print(NULL);
+	*link = bpf_program__attach(prog);
+	libbpf_set_print(xb_libbpf_print);
+	return *link != NULL;
+}
+
 static __u64 page_size(void)
 {
 	long sz = sysconf(_SC_PAGESIZE);
@@ -420,7 +432,7 @@ int cmd_why(int argc, char **argv)
 	struct why_bpf *skel = NULL;
 	struct rss_snap rss0 = { 0 }, rss1 = { 0 };
 	__u64 psi0[XB_RES_NR], psi1[XB_RES_NR];
-	bool psi_ok;
+	bool psi_ok, exit_rss;
 	double t0, elapsed;
 	int rc, err;
 
@@ -450,8 +462,9 @@ int cmd_why(int argc, char **argv)
 		goto out;
 	}
 	skel->rodata->self_tgid = getpid();
-	if (!kernel_has_func("taskstats_exit"))
-		bpf_program__set_autoload(skel->progs.handle_group_exit, false);
+	exit_rss = kernel_has_func("taskstats_exit");
+	bpf_program__set_autoload(skel->progs.handle_group_exit, exit_rss);
+	bpf_program__set_autoattach(skel->progs.handle_group_exit, false);
 	err = why_bpf__load(skel);
 	if (!err)
 		err = why_bpf__attach(skel);
@@ -460,6 +473,9 @@ int cmd_why(int argc, char **argv)
 		rc = XB_EXIT_ENV;
 		goto out;
 	}
+	if (exit_rss)
+		exit_rss = attach_optional(skel->progs.handle_group_exit,
+					   &skel->links.handle_group_exit);
 
 	fprintf(stderr, "Sampling the system for %.1f s ...\n", o.duration);
 
@@ -496,6 +512,8 @@ int cmd_why(int argc, char **argv)
 		xb_err("note: this kernel has no CONFIG_SCHED_INFO, CPU wait is not measured");
 	if (!skel->bss->have_io)
 		xb_err("note: this kernel has no CONFIG_TASK_IO_ACCOUNTING, disk bytes are not measured");
+	if (!exit_rss)
+		xb_err("note: cannot trace taskstats_exit() (needs CONFIG_TASKSTATS and CONFIG_FUNCTION_TRACER), RSS growth of processes that end inside the window is not measured");
 	if (o.raw) {
 		print_raw(skel, o.out);
 	} else {
