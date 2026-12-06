@@ -167,7 +167,7 @@ two tables: who waited (for a CPU, for I/O, in other uninterruptible
 sleep, in memory reclaim) and who used the most (CPU time, disk bytes, RSS growth).
 
 Six busy threads on a 3-CPU machine (the test load generator
-`build/tests/why_workload --cpu 6`):
+`build/tests/why_workload --cpu 6`, built by `make workloads`):
 
 ```
 $ sudo xbnch why -d 5 --top 3

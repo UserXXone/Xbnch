@@ -4,6 +4,7 @@
 #   make                  build ./xbnch
 #   make test             unit tests (no root needed)
 #   make test-integration BPF integration tests (root needed)
+#   make workloads        the test workload programs, in build/tests/
 #   make check            checkpatch.pl on src/
 #   make install          install into $(DESTDIR)$(PREFIX) (default /usr/local)
 #   make uninstall        remove what install put there
@@ -40,8 +41,11 @@ SKELS    := $(patsubst src/bpf/%.bpf.c,$(OUTPUT)/%.skel.h,$(BPF_SRCS))
 TEST_SRCS := $(wildcard tests/unit/test_*.c)
 TEST_BINS := $(patsubst tests/unit/%.c,$(OUTPUT)/tests/%,$(TEST_SRCS))
 
-.PHONY: all test test-integration check bench bench-why clean install uninstall deb
+.PHONY: all test test-integration workloads check bench bench-why clean install uninstall deb
 .SECONDARY:
+# A generator that fails (bpftool, the syscall table script) must not leave
+# an empty target that the next make takes as up to date.
+.DELETE_ON_ERROR:
 
 all: xbnch
 
@@ -102,7 +106,11 @@ $(OUTPUT)/tests/why_workload: tests/integration/why_workload.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -pthread -o $@ $<
 
-test-integration: xbnch $(OUTPUT)/tests/sc_workload $(OUTPUT)/tests/why_workload
+WORKLOADS := $(OUTPUT)/tests/sc_workload $(OUTPUT)/tests/why_workload
+
+workloads: $(WORKLOADS)
+
+test-integration: xbnch $(WORKLOADS)
 	tests/integration/run.sh
 	tests/integration/why.sh
 
