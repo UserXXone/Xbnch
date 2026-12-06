@@ -18,6 +18,33 @@ uses [Semantic Versioning](https://semver.org/).
   run by `make`, a short script) now show their peak RSS growth; before,
   only processes alive at the end had one. The memory verdict can name
   them.
+- `xbnch syscalls`: calls of 32-bit processes are shown as `compat:N`
+  with their i386 number (JSON: `"compat": true`); they were named after
+  the x86_64 table (32-bit `getppid` appeared as `semget`).
+- `xbnch syscalls`: the last histogram slot is open-ended (`-> inf`, JSON
+  `high` null); calls of 2.1 s and more were labelled 1.07-2.1 s.
+- `--top 0` shows all rows, as `docs/json.md` said; `-d`/`-i` refuse
+  `nan` and `inf`; `-p` refuses a thread ID, which traced nothing.
+- Release builds run the whole CI first; checkpatch and the test kernels
+  are checked against pinned checksums.
+
+### Fixed
+
+- `xbnch why`: a process already in uninterruptible sleep when the
+  window opened (a hung NFS or disk wait) was not counted at all.
+- `xbnch why`: a task preempted while about to sleep could be charged
+  running time as uninterruptible sleep.
+- Process names with control characters are shown with `?` in text
+  output, so a name cannot rewrite the terminal.
+- Write errors (full disk) and allocation failures now give exit
+  status 2 instead of 0 or a wrong message.
+- `xbnch syscalls -- CMD`: Ctrl+C at start-up could hang, a failed
+  report left the command running, and calls made right before the end
+  of an interval run could be lost.
+- `1048575` bytes was printed as `1024.0 KiB`.
+- A failed bpftool run no longer leaves an empty `vmlinux.h` behind;
+  `make workloads` builds the test programs.
+- `mkdeb.sh` stops with a message when `dpkg-shlibdeps` fails.
 
 ## [0.1.0] - 2026-12-02
 
