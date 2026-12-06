@@ -34,7 +34,7 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
 - **Kernel:** `task_struct::in_iowait` (`include/linux/sched.h`) marks
   sleeps in `io_schedule()`, which is exactly what PSI counts as I/O.
 - **xbnch:** reads `in_iowait` at `sched_switch` and shows IO-WAIT and
-  D-OTHER separately (done after 0.1.0).
+  D-OTHER separately (done in 0.2.0).
 - **Gap?** No. This is an xbnch improvement: read `in_iowait` at
   `sched_switch` and split IO-WAIT from other D-state time. Belongs in the
   xbnch backlog, not upstream.
@@ -56,7 +56,7 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
 - **Need:** memory growth of short-lived processes.
 - **Kernel:** `/proc/PID/status` (`VmRSS`, `VmHWM`) while alive; taskstats
   reports `hiwater_rss` at exit through netlink.
-- **xbnch:** reads `/proc` at the start and the end; since after 0.1.0 it
+- **xbnch:** reads `/proc` at the start and the end; since 0.2.0 it
   also reads the RSS at fork/exec and the peak (`hiwater_rss`) at
   `taskstats_exit()` for processes that start and end inside the window.
   `signal_struct::maxrss` was not usable: exec and fork carry the
@@ -73,6 +73,6 @@ whether it is a gap worth a kernel patch. Checked against bpf-next
 ## Result
 
 No entry is a kernel gap strong enough for an RFC today (E2 is not
-triggered). Two come out as xbnch work instead (both done after 0.1.0): use `in_iowait` (2) and
+triggered). Two come out as xbnch work instead (both done in 0.2.0): use `in_iowait` (2) and
 `hiwater_rss` at exit (4). Entry 1 is the only kernel-side topic, and only
 after xbnch measures delayacct against its own tracing.

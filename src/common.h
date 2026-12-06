@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <bpf/libbpf.h>
 
-#define XBNCH_VERSION "0.1.0"
+#define XBNCH_VERSION "0.2.0"
 
 /* Process exit codes. */
 #define XB_EXIT_OK	0

@@ -11,7 +11,7 @@ two questions with a single binary and low overhead:
   seconds and names the bottleneck (CPU, I/O or memory) and the process
   most likely behind it, with the numbers. Works, see [`xbnch why`](#xbnch-why).
 
-Status: 0.1.0, the first release. Changes are listed in
+Status: 0.2.0. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Build
@@ -42,8 +42,8 @@ As a Debian package (Ubuntu 22.04+, Debian 12+), from the
 and its `.sha256` file):
 
 ```sh
-sha256sum -c xbnch_0.1.0_amd64.deb.sha256
-sudo apt install ./xbnch_0.1.0_amd64.deb
+sha256sum -c xbnch_0.2.0_amd64.deb.sha256
+sudo apt install ./xbnch_0.2.0_amd64.deb
 ```
 
 or built yourself:

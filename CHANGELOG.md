@@ -7,6 +7,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Changed
 
 - `xbnch why`: uninterruptible sleep is split into `IO-WAIT` (the task
@@ -87,4 +89,6 @@ Measured on a 3 CPU VM with kernel 6.8 (full tables in
 - `xbnch why` while sampling: within the noise on `make`, +5.5 % on a
   workload with 80k context switches per second (the worst case).
 
+[Unreleased]: https://github.com/UserXXone/Xbnch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/UserXXone/Xbnch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/UserXXone/Xbnch/releases/tag/v0.1.0

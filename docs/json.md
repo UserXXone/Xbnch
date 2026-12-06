@@ -22,7 +22,7 @@ bytes that are not valid UTF-8 are replaced by `?`.
 ## `syscalls`
 
 ```json
-{"schema":1,"tool":"xbnch","version":"0.1.0","command":"syscalls",
+{"schema":1,"tool":"xbnch","version":"0.2.0","command":"syscalls",
  "mode":"all","duration_ns":2000000000,
  "syscalls":[{"name":"read","nr":0,"count":10,"errors":1,
    "total_ns":1000,"avg_ns":100,"max_ns":300}],
@@ -52,7 +52,7 @@ partial interval with a complete line.
 ## `why`
 
 ```json
-{"schema":1,"tool":"xbnch","version":"0.1.0","command":"why",
+{"schema":1,"tool":"xbnch","version":"0.2.0","command":"why",
  "duration_ns":10000000000,
  "verdict":{"resource":"cpu","text":"CPU contention: ...",
    "culprit":{"pid":4302,"comm":"cc1","ppid":4211,"pcomm":"make"}},
@@ -73,8 +73,11 @@ partial interval with a complete line.
 - `psi.some_pct` is absent when `psi.available` is false.
 - `dstate_ns` is all uninterruptible sleep; `iowait_ns` is the part of it
   spent waiting for I/O (the `IO-WAIT` column). `D-OTHER` in the text
-  output is `dstate_ns - iowait_ns`. `iowait_ns` was added after 0.1.0;
-  the schema number stays 1 because no field changed meaning.
+  output is `dstate_ns - iowait_ns`.
+- Added in 0.2.0 without a new schema number, since no field changed
+  meaning: `iowait_ns`, the `compat` entries of `syscalls`, and `null` as
+  `high` of the last `hist_ns` slot (it held a wrong bound before). A
+  reader that requires an integer there must allow `null`.
 - `processes` holds the top `--top` rows of the WAITING table and of the
   CONSUMING table (all rows with `--top 0`), in WAITING order (total of
   `runq_ns`, `dstate_ns` and `reclaim_ns`, descending). Rows with no waiting
