@@ -95,6 +95,16 @@ kill $wpid; wait $wpid 2>/dev/null
 check_eq "-p missing pid exit status" "$?" "1"
 check_eq "-p missing pid message" "$(head -1 "$tmp/err")" "xbnch: no such process: 4194303"
 
+# a thread ID exists in /proc too, but would trace nothing
+"$ROOT/build/tests/why_workload" --cpu 2 --time 3 & wpid=$!
+sleep 0.3
+tid=$(ls /proc/$wpid/task | grep -vx "$wpid" | head -1)
+"$XBNCH" syscalls -p "$tid" -d 1 > "$tmp/out" 2> "$tmp/err"
+check_eq "-p TID exit status" "$?" "1"
+check_eq "-p TID message" "$(head -1 "$tmp/err")" \
+	"xbnch: $tid is a thread of process $wpid; use -p $wpid"
+wait $wpid
+
 # --- usage errors ----------------------------------------------------------
 "$XBNCH" syscalls -p 1 -a > /dev/null 2> "$tmp/err"
 check_eq "-p with -a exit status" "$?" "1"
@@ -102,6 +112,10 @@ check_eq "-p with -a exit status" "$?" "1"
 check_eq "-f without -p exit status" "$?" "1"
 "$XBNCH" syscalls > /dev/null 2> "$tmp/err"
 check_eq "no target exit status" "$?" "1"
+"$XBNCH" syscalls -d nan -a > /dev/null 2> "$tmp/err"
+check_eq "-d nan exit status" "$?" "1"
+"$XBNCH" syscalls -i inf -a > /dev/null 2> "$tmp/err"
+check_eq "-i inf exit status" "$?" "1"
 
 # --- -a and -i/-d -----------------------------------------------------------
 "$XBNCH" syscalls -a -d 1 > "$tmp/out" 2> "$tmp/err"

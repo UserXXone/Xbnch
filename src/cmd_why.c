@@ -56,7 +56,7 @@ static void usage(FILE *f)
 		"\n"
 		"Options:\n"
 		"  -d SECONDS   sampling window (default: 10)\n"
-		"  --top N      rows per table (default: 5)\n"
+		"  --top N      rows per table (default: 5, 0: all)\n"
 		"  --json       write the report as JSON (docs/json.md)\n"
 		"  -o FILE      write the report to FILE\n"
 		"  -h, --help   show this help\n"
@@ -95,7 +95,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case OPT_TOP:
 			top = strtol(optarg, &end, 10);
-			if (*optarg == '\0' || *end != '\0' || top <= 0 ||
+			if (*optarg == '\0' || *end != '\0' || top < 0 ||
 			    top > INT_MAX) {
 				xb_err("invalid number of rows: '%s'", optarg);
 				return XB_EXIT_USAGE;

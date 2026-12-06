@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 /* Helpers shared by the subcommands. */
+#include <math.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <time.h>
@@ -29,7 +30,8 @@ int xb_parse_seconds(const char *s, double *out)
 	char *end;
 	double v = strtod(s, &end);
 
-	if (*s == '\0' || *end != '\0' || v <= 0) {
+	/* strtod also takes "nan" and "inf", which never end a window */
+	if (*s == '\0' || *end != '\0' || !isfinite(v) || v <= 0) {
 		xb_err("invalid number of seconds: '%s'", s);
 		return XB_EXIT_USAGE;
 	}

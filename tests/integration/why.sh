@@ -274,6 +274,11 @@ check_eq "--json -o: stdout empty" "$(wc -c < "$tmp/out")" "0"
 check_eq "--json --top 2: at most 4 processes" \
 	"$(jq '.processes | length <= 4' "$tmp/res")" "true"
 
+"$XBNCH" why -d 2 --top 0 --json > "$tmp/out" 2> "$tmp/err"
+check_eq "--top 0: exit status" "$?" "0"
+check_eq "--top 0: more than 2 x 5 processes" \
+	"$(jq '.processes | length > 10' "$tmp/out")" "true"
+
 # --- errors ------------------------------------------------------------------
 "$XBNCH" why -d 0 > /dev/null 2> "$tmp/err"
 check_eq "-d 0 exit status" "$?" "1"

@@ -53,6 +53,8 @@ information (PSI) and the per process waits measured with eBPF agree.
 .TP
 .BI \-p " PID"
 Trace one process (all its threads).
+.I PID
+must be a process ID; a thread ID is refused.
 .TP
 .B \-f
 With
@@ -91,7 +93,7 @@ Write the results to
 .BI \-\-top " N"
 Show only the
 .I N
-syscalls with the most total time.
+syscalls with the most total time (0, the default: all).
 .TP
 .BI \-\-hist " NAME"
 Also print the latency histogram of syscall
@@ -115,7 +117,7 @@ the document goes to standard output after the command has ended.
 Sampling window (default: 10).
 .TP
 .BI \-\-top " N"
-Rows per table (default: 5).
+Rows per table (default: 5, 0: all).
 .TP
 .B \-\-json
 Write the report as JSON.

@@ -88,6 +88,7 @@ static void usage(FILE *f)
 		"  -u USER      run the command as USER (default: the sudo caller)\n"
 		"  -o FILE      write the results to FILE\n"
 		"  --top N      show only the N syscalls with the most total time\n"
+		"               (0: all, the default)\n"
 		"  --hist NAME  also print the latency histogram of syscall NAME\n"
 		"  --json       write the results as JSON (docs/json.md); with -i one\n"
 		"               document per line; with a COMMAND they follow its output\n"
@@ -161,7 +162,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case OPT_TOP:
 			top = strtol(optarg, &end, 10);
-			if (*optarg == '\0' || *end != '\0' || top <= 0 ||
+			if (*optarg == '\0' || *end != '\0' || top < 0 ||
 			    top > INT_MAX) {
 				xb_err("invalid number of rows: '%s'", optarg);
 				return XB_EXIT_USAGE;
@@ -215,6 +216,24 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		return XB_EXIT_USAGE;
 	}
 	return XB_EXIT_OK;
+}
+
+/* The process (thread group) of thread @tid, or -1 if it is gone. */
+static pid_t tgid_of(pid_t tid)
+{
+	char path[64], line[128];
+	pid_t tgid = -1;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "/proc/%d/status", tid);
+	f = fopen(path, "r");
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f))
+		if (sscanf(line, "Tgid: %d", &tgid) == 1)
+			break;
+	fclose(f);
+	return tgid;
 }
 
 /* True if @pid exists and is not a zombie. */
@@ -645,6 +664,16 @@ int cmd_syscalls(int argc, char **argv)
 	if (o.mode == MODE_PID && !pid_alive(o.pid)) {
 		xb_err("no such process: %d", o.pid);
 		return XB_EXIT_USAGE;
+	}
+	/* /proc/TID exists for any thread, but only a tgid ever matches */
+	if (o.mode == MODE_PID) {
+		pid_t tgid = tgid_of(o.pid);
+
+		if (tgid > 0 && tgid != o.pid) {
+			xb_err("%d is a thread of process %d; use -p %d",
+			       o.pid, tgid, tgid);
+			return XB_EXIT_USAGE;
+		}
 	}
 
 	o.out = o.mode == MODE_CMD ? stderr : stdout;
