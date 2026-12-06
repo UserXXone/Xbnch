@@ -32,6 +32,21 @@ TEST(print_skips_empty_edges)
 	"     4 -> 7          : 1        |*************                           |\n");
 }
 
+TEST(last_slot_is_open_ended)
+{
+	__u64 slots[XB_HIST_SLOTS] = { 0 };
+	char buf[1024] = "";
+	FILE *f = fmemopen(buf, sizeof(buf), "w");
+
+	slots[XB_HIST_SLOTS - 1] = 2;
+	xb_hist_print(f, slots, XB_HIST_SLOTS, "ns");
+	fclose(f);
+
+	ASSERT_EQ_STR(buf,
+	"    ns               : count    distribution\n"
+	"1073741824 -> inf        : 2        |****************************************|\n");
+}
+
 int main(void)
 {
 	RUN_TESTS();

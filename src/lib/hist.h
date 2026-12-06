@@ -10,7 +10,8 @@
 
 /*
  * Slot 0 holds the value 0; slot k (k >= 1) holds [2^(k-1), 2^k - 1].
- * Values too large for the table are clamped into the last slot.
+ * Values too large for the table are clamped into the last slot, which
+ * therefore has no upper bound.
  */
 static inline __u32 xb_hist_slot(__u64 v)
 {

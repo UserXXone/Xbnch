@@ -99,6 +99,7 @@ TEST(syscalls_hist_only_for_the_chosen_syscall)
 	sc_row(&r[0], 0, 5);
 	r[0].st.hist[3] = 4;	/* 4..7 ns */
 	r[0].st.hist[5] = 1;	/* 16..31 ns */
+	r[0].st.hist[XB_HIST_SLOTS - 1] = 2;	/* 2^30 ns and longer */
 	sc_row(&r[1], 1, 1);
 	r[1].st.hist[2] = 1;
 
@@ -107,7 +108,7 @@ TEST(syscalls_hist_only_for_the_chosen_syscall)
 	ASSERT_EQ_STR(cap_end(),
 		"\"syscalls\":[{\"name\":\"read\",\"nr\":0,\"count\":5,\"errors\":0,"
 		"\"total_ns\":0,\"avg_ns\":0,\"max_ns\":0,"
-		"\"hist_ns\":[[4,7,4],[16,31,1]]},"
+		"\"hist_ns\":[[4,7,4],[16,31,1],[1073741824,null,2]]},"
 		"{\"name\":\"write\",\"nr\":1,\"count\":1,\"errors\":0,"
 		"\"total_ns\":0,\"avg_ns\":0,\"max_ns\":0}]");
 }

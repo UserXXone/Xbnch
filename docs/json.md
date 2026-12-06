@@ -35,7 +35,8 @@ bytes that are not valid UTF-8 are replaced by `?`.
 - `tid` is added to every entry with `-t`.
 - `hist_ns` is added to the syscall named by `--hist`: a list of
   `[low, high, count]` for the non-empty slots, `low` and `high` in ns
-  (both inclusive; slot 0 is `[0, 0]`).
+  (both inclusive; slot 0 is `[0, 0]`). The last slot holds every call
+  of 2^30 ns (about 1.07 s) or longer: its `high` is `null`.
 
 ### Where the JSON goes
 

@@ -117,7 +117,10 @@ static void write_hist(json_writer_t *w, const struct xb_sc_stat *st)
 	jsonw_name(w, "hist_ns");
 	jsonw_start_array(w);
 	for (i = 0; i < XB_HIST_SLOTS; i++) {
-		/* same bounds as the text histogram: [2^(i-1), 2^i - 1] ns */
+		/*
+		 * same bounds as the text histogram: [2^(i-1), 2^i - 1] ns,
+		 * the last slot open-ended (high is null)
+		 */
 		__u64 lo = i ? 1ULL << (i - 1) : 0;
 		__u64 hi = i ? (1ULL << i) - 1 : 0;
 
@@ -125,7 +128,10 @@ static void write_hist(json_writer_t *w, const struct xb_sc_stat *st)
 			continue;
 		jsonw_start_array(w);
 		jsonw_uint(w, lo);
-		jsonw_uint(w, hi);
+		if (i == XB_HIST_SLOTS - 1)
+			jsonw_null(w);
+		else
+			jsonw_uint(w, hi);
 		jsonw_uint(w, st->hist[i]);
 		jsonw_end_array(w);
 	}

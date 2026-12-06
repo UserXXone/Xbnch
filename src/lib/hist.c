@@ -31,12 +31,18 @@ void xb_hist_print(FILE *f, const __u64 *slots, int nslots, const char *unit)
 		unsigned long long lo = i ? 1ULL << (i - 1) : 0;
 		unsigned long long hi = i ? (1ULL << i) - 1 : 0;
 		int stars = (int)(slots[i] * BAR_WIDTH / max);
+		char hibuf[24];
 
 		memset(bar, '*', stars);
 		memset(bar + stars, ' ', BAR_WIDTH - stars);
 		bar[BAR_WIDTH] = '\0';
 
-		fprintf(f, "%6llu -> %-10llu : %-8llu |%s|\n", lo, hi,
+		/* the last slot also holds everything larger */
+		if (i == XB_HIST_SLOTS - 1)
+			snprintf(hibuf, sizeof(hibuf), "inf");
+		else
+			snprintf(hibuf, sizeof(hibuf), "%llu", hi);
+		fprintf(f, "%6llu -> %-10s : %-8llu |%s|\n", lo, hibuf,
 			(unsigned long long)slots[i], bar);
 	}
 }
