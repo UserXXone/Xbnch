@@ -7,6 +7,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- CI: the GitHub Actions (`checkout`, `cache`, `upload-artifact`,
+  `download-artifact`) are pinned to commit SHAs instead of the movable
+  `v4` tag.
+
 ## [0.2.0] - 2026-12-06
 
 ### Changed

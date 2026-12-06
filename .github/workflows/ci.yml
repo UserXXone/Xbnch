@@ -15,7 +15,7 @@ jobs:
       matrix:
         cc: [clang, gcc]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
 
@@ -38,7 +38,7 @@ jobs:
   checkpatch:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
       - name: checkpatch
@@ -56,9 +56,9 @@ jobs:
       matrix:
         version: [5.15.227, 6.1.193]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: bzImage-${{ matrix.version }}
           key: bzImage-${{ matrix.version }}-${{ hashFiles('tests/vm/build-kernel.sh') }}
@@ -70,7 +70,7 @@ jobs:
       - name: Build kernel
         if: steps.cache.outputs.cache-hit != 'true'
         run: tests/vm/build-kernel.sh ${{ matrix.version }} "$PWD/bzImage-${{ matrix.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bzImage-${{ matrix.version }}
           path: bzImage-${{ matrix.version }}
@@ -90,10 +90,10 @@ jobs:
       VMTEST_URL: https://github.com/danobi/vmtest/releases/download/v0.18.0/vmtest-x86_64
       VMTEST_SHA256: 63270a3f763f97f268e0ee8d3591f79b6ff17ece7b6dff8f9440207bb04b64f3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bzImage-${{ matrix.version }}
       - name: Install dependencies
