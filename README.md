@@ -243,8 +243,10 @@ The resource with the highest PSI wins. Swapping also shows up as I/O, so
 if the process waiting most for I/O is also stuck in reclaim, the verdict
 is memory. The process named is the top CPU user (CPU), the top disk user
 (I/O, else the top waiter), or the process stalled longest in reclaim
-(memory), plus the largest RSS growth if it is at least 64 MiB. The
-thresholds are in `src/lib/verdict.h`.
+(memory), plus the largest RSS growth if it is at least 64 MiB. In JSON
+`verdict.culprit` is one process: for memory, the largest RSS grower if
+it grew at least 64 MiB, else the one stalled longest. The thresholds are
+in `src/lib/verdict.h`.
 
 ### How it measures
 

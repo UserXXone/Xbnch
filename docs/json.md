@@ -65,7 +65,11 @@ partial interval with a complete line.
 
 - `verdict.resource`: `"cpu"`, `"io"`, `"memory"` or `"none"`.
   `verdict.text` is the sentence of the text output.
-- `verdict.culprit` is `null` when no process is named.
+- `verdict.culprit` is `null` when no process is named. It is the top CPU
+  user (`cpu`), the top disk user, else the top I/O waiter (`io`), and for
+  `memory` the largest RSS grower if it grew at least 64 MiB, else the
+  process stalled longest in reclaim. The text may name a second process
+  that `culprit` does not hold.
 - `psi.some_pct` is absent when `psi.available` is false.
 - `dstate_ns` is all uninterruptible sleep; `iowait_ns` is the part of it
   spent waiting for I/O (the `IO-WAIT` column). `D-OTHER` in the text
