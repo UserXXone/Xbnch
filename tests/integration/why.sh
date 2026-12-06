@@ -113,6 +113,14 @@ check_range "vfork parent: uninterruptible ms" "$((${v:-0} / MS))" 1500 2500
 v=$(raw $wpid $IOWAIT)
 check_range "vfork parent: I/O wait ms" "$((${v:-0} / MS))" 0 50
 
+# already asleep when the window opens: the whole window is charged
+"$W" --vfork 1 --time 6 & wpid=$!
+sleep 1.5
+"$XBNCH" why --raw -d 3 > "$tmp/out" 2> "$tmp/err"
+wait $wpid
+v=$(raw $wpid $DSTATE)
+check_range "asleep before the window: uninterruptible ms" "$((${v:-0} / MS))" 2500 3600
+
 # --- RSS growth of processes that start and end inside the window ----------
 sample 3
 "$W" --mem 200 --time 0.5 & wpid=$!

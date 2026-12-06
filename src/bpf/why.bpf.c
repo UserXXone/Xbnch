@@ -10,7 +10,8 @@
  * in between are accounted at sched_process_exit.
  *
  * Two waits have no counter and are traced: uninterruptible sleep
- * (sched_switch out in TASK_UNINTERRUPTIBLE until sched_wakeup) and
+ * (sched_switch out in TASK_UNINTERRUPTIBLE until sched_wakeup; a task
+ * already asleep when the window opens is found by the iterator) and
  * reclaim stalls (mm_vmscan_{direct,memcg}_reclaim_begin/end). A sleep
  * with task_struct::in_iowait set (io_schedule(), what PSI counts as
  * I/O) is I/O wait; other uninterruptible sleeps (locks, vfork) are not.
@@ -187,7 +188,7 @@ static struct xb_why_proc *proc_of(struct task_struct *t, __u32 tgid)
 	if (!p) {
 		tot = bpf_map_lookup_elem(&totals, &key);
 		if (tot)
-			tot->dropped++;
+			__sync_fetch_and_add(&tot->dropped, 1);
 	}
 	return p;
 }
@@ -207,7 +208,8 @@ static __u64 in_window(__u64 ts, __u64 now)
 
 /*
  * Close a wait of @t that started at the time stored in @map (if any).
- * Returns the waited ns inside the window.
+ * Returns the waited ns inside the window. Only the caller that deletes
+ * the entry gets it: a wakeup and the end-of-window iterator may race.
  */
 static __u64 end_wait(void *map, struct task_struct *t, __u64 now)
 {
@@ -218,7 +220,8 @@ static __u64 end_wait(void *map, struct task_struct *t, __u64 now)
 	if (!ts)
 		return 0;
 	ns = in_window(*ts, now);
-	bpf_map_delete_elem(map, &tid);
+	if (bpf_map_delete_elem(map, &tid))
+		return 0;
 	return ns;
 }
 
@@ -237,14 +240,17 @@ static void end_block(struct task_struct *t, __u64 now)
 		return;
 	ns = in_window(b->ts, now);
 	io = b->io;
-	bpf_map_delete_elem(&blocked, &tid);
-	if (!ns)
+	if (bpf_map_delete_elem(&blocked, &tid) || !ns)
 		return;
+	/*
+	 * Per-CPU, but a wakeup from an interrupt can nest inside another
+	 * program updating the same value on this CPU.
+	 */
 	tot = get_totals();
 	if (tot) {
-		tot->dstate_ns += ns;
+		__sync_fetch_and_add(&tot->dstate_ns, ns);
 		if (io)
-			tot->iowait_ns += ns;
+			__sync_fetch_and_add(&tot->iowait_ns, ns);
 	}
 	p = proc_of(t, BPF_CORE_READ(t, tgid));
 	if (!p)
@@ -262,10 +268,26 @@ static void add_reclaim(struct task_struct *t, __u64 ns)
 	if (!ns)
 		return;
 	if (tot)
-		tot->reclaim_ns += ns;
+		__sync_fetch_and_add(&tot->reclaim_ns, ns);
 	p = proc_of(t, BPF_CORE_READ(t, tgid));
 	if (p)
 		__sync_fetch_and_add(&p->reclaim_ns, ns);
+}
+
+/* @t sleeps uninterruptibly and is not an idle kernel thread (TASK_IDLE). */
+static bool in_dstate(struct task_struct *t)
+{
+	unsigned int state = BPF_CORE_READ(t, __state);
+
+	return (state & XB_TASK_UNINTERRUPTIBLE) && !(state & XB_TASK_NOLOAD);
+}
+
+/* Whether @t's sleep is I/O: set by io_schedule() around its schedule(). */
+static __u32 iowait_of(struct task_struct *t)
+{
+	if (bpf_core_field_exists(t->in_iowait))
+		return BPF_CORE_READ_BITFIELD_PROBED(t, in_iowait);
+	return 1;	/* unknown: count as I/O, as before */
 }
 
 static bool ignored(struct task_struct *t)
@@ -336,6 +358,18 @@ int snapshot(struct bpf_iter__task *ctx)
 		return 0;	/* exited and accounted during this run */
 	read_counters(t, s);
 	s->has_base = 1;
+	/*
+	 * Already asleep when the window opened: sched_switch will not fire
+	 * for it, so start its wait here. on_rq is 0 only for a task that
+	 * really went to sleep (a preempted one with the D bit set stays
+	 * queued). NOEXIST keeps a wait that started inside the window.
+	 */
+	if (!ignored(t) && in_dstate(t) && !BPF_CORE_READ(t, on_rq)) {
+		struct block b = { .ts = window_start_ns, .io = iowait_of(t) };
+		__u32 tid = BPF_CORE_READ(t, pid);
+
+		bpf_map_update_elem(&blocked, &tid, &b, BPF_NOEXIST);
+	}
 	return 0;
 }
 
@@ -429,23 +463,19 @@ int BPF_PROG(handle_switch, bool preempt, struct task_struct *prev,
 	     struct task_struct *next)
 {
 	struct block b = {};
-	unsigned int state;
 	__u32 tid;
 
-	if (!window_open)
+	/*
+	 * A task preempted after set_current_state() still has the D bit in
+	 * __state but stays runnable; it is not asleep.
+	 */
+	if (!window_open || preempt)
 		return 0;
-	state = BPF_CORE_READ(prev, __state);
-	if (!(state & XB_TASK_UNINTERRUPTIBLE) || (state & XB_TASK_NOLOAD))
-		return 0;
-	if (ignored(prev))
+	if (!in_dstate(prev) || ignored(prev))
 		return 0;
 	tid = BPF_CORE_READ(prev, pid);
 	b.ts = bpf_ktime_get_ns();
-	/* set by io_schedule() around the schedule() that switches out here */
-	if (bpf_core_field_exists(prev->in_iowait))
-		b.io = BPF_CORE_READ_BITFIELD_PROBED(prev, in_iowait);
-	else
-		b.io = 1;	/* unknown: count as I/O, as before */
+	b.io = iowait_of(prev);
 	bpf_map_update_elem(&blocked, &tid, &b, BPF_ANY);
 	return 0;
 }
