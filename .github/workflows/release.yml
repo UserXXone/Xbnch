@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 #
-# On a pushed tag v*: build the .deb on Ubuntu 22.04 (the oldest glibc we
+# On a pushed tag v*: run the whole CI (ci.yml: builds, checkpatch, the
+# 5.15 and 6.1 VM tests) on the tagged commit; only if it passes, build
+# the .deb on Ubuntu 22.04 (the oldest glibc we
 # support, so the package runs on 22.04 and newer), check that it installs
 # on clean Ubuntu 22.04 and Debian 12, and publish it with its checksum as
 # a GitHub release. The release notes are the tag's section of CHANGELOG.md.
@@ -14,7 +16,11 @@ permissions:
   contents: write
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deb:
+    needs: ci
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -30,12 +36,16 @@ jobs:
             linux-tools-common "linux-tools-$(uname -r)" dpkg-dev
           echo "BPFTOOL=/usr/lib/linux-tools/$(uname -r)/bpftool" >> "$GITHUB_ENV"
 
-      - name: Tag matches the version in src/common.h
+      - name: Tag matches the version in src/common.h, the man page, README
         run: |
           ver=$(sed -n 's/^#define XBNCH_VERSION "\(.*\)"/\1/p' src/common.h)
           echo "VERSION=$ver" >> "$GITHUB_ENV"
           test "v$ver" = "$GITHUB_REF_NAME" ||
             { echo "tag $GITHUB_REF_NAME, but src/common.h says $ver" >&2; exit 1; }
+          grep -q "\"xbnch $ver\"" docs/xbnch.8 ||
+            { echo "docs/xbnch.8 is not for $ver" >&2; exit 1; }
+          grep -q "xbnch_${ver}_amd64.deb" README.md ||
+            { echo "README.md does not install $ver" >&2; exit 1; }
 
       - name: Build and unit tests
         run: make && make test

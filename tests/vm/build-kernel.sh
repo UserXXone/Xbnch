@@ -12,11 +12,19 @@ out=$2
 work=${WORK:-$(mktemp -d)}
 major=${v%%.*}
 
+# Checksums from kernel.org's sha256sums.asc, its PGP signature checked
+# once (Kernel.org checksum autosigner, B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1).
+# Kept here so the CDN alone cannot hand us another file. A new version in
+# ci.yml needs its line here.
+case $v in
+5.15.227) want=e866c524090e8d268eb49431f747ed561ef7fa27030073f40c4bf2e6bc9bd5fe ;;
+6.1.193) want=e47276bbbc8aa191c5421ff2f6e0da87e25073042bc242e4afb1e53ab4ddcd80 ;;
+*) echo "no known sha256 for linux-$v.tar.xz: add it to $0" >&2; exit 1 ;;
+esac
+
 cd "$work"
 curl -sSfL -o "linux-$v.tar.xz" \
 	"https://cdn.kernel.org/pub/linux/kernel/v$major.x/linux-$v.tar.xz"
-want=$(curl -sSfL "https://cdn.kernel.org/pub/linux/kernel/v$major.x/sha256sums.asc" |
-	awk -v f="linux-$v.tar.xz" '$2 == f { print $1 }')
 echo "$want  linux-$v.tar.xz" | sha256sum -c -
 tar xf "linux-$v.tar.xz"
 cd "linux-$v"

@@ -114,16 +114,21 @@ test-integration: xbnch $(WORKLOADS)
 	tests/integration/run.sh
 	tests/integration/why.sh
 
-# checkpatch.pl is fetched into build/checkpatch/ on first use.
+# checkpatch.pl of a fixed kernel release is fetched into build/ on first
+# use and checked against scripts/checkpatch.sha256 before it runs. To move
+# to a newer release, change CHECKPATCH_REF and the checksums together.
 # Ignored: PREFER_DEFINED_ATTRIBUTE_MACRO (kernel-internal macros do not exist
 # in user space) and VOLATILE (libbpf requires "const volatile" globals).
-CHECKPATCH_DIR := $(OUTPUT)/checkpatch
+CHECKPATCH_REF := v6.12
+CHECKPATCH_DIR := $(OUTPUT)/checkpatch-$(CHECKPATCH_REF)
 CHECKPATCH_URL := https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/scripts
 check:
 	@mkdir -p $(CHECKPATCH_DIR)
 	@for f in checkpatch.pl spelling.txt const_structs.checkpatch; do \
-		test -s $(CHECKPATCH_DIR)/$$f || curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors $(CHECKPATCH_URL)/$$f -o $(CHECKPATCH_DIR)/$$f; \
+		test -s $(CHECKPATCH_DIR)/$$f || curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors "$(CHECKPATCH_URL)/$$f?h=$(CHECKPATCH_REF)" -o $(CHECKPATCH_DIR)/$$f; \
 	done
+	@cd $(CHECKPATCH_DIR) && sha256sum --quiet -c $(CURDIR)/scripts/checkpatch.sha256 || \
+		{ rm -f $(CHECKPATCH_DIR)/*; echo "checkpatch files do not match scripts/checkpatch.sha256" >&2; exit 1; }
 	@chmod +x $(CHECKPATCH_DIR)/checkpatch.pl
 	$(CHECKPATCH_DIR)/checkpatch.pl --no-tree --terse --show-types \
 		--ignore SPDX_LICENSE_TAG,FILE_PATH_CHANGES,GIT_COMMIT_ID,EMAIL_SUBJECT,PREFER_DEFINED_ATTRIBUTE_MACRO,VOLATILE \

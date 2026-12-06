@@ -2,8 +2,11 @@
 name: ci
 
 on:
+  # tags are tested by release.yml, which runs this workflow first
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 jobs:
   build:
@@ -43,8 +46,9 @@ jobs:
 
   # Kernels for vmtest, built from kernel.org sources (distro kernels have 9p
   # as a module, vmtest needs it built in). To test a newer 5.15.x or 6.1.x,
-  # change the version here and in the vmtest matrix; the cache key follows
-  # the version and the build script.
+  # change the version here and in the vmtest matrix, and add its sha256 to
+  # tests/vm/build-kernel.sh; the cache key follows the version and the
+  # build script.
   kernel:
     runs-on: ubuntu-24.04
     strategy:
