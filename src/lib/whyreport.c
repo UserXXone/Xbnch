@@ -86,10 +86,17 @@ static double secs(__u64 ns)
 	return ns / NS_PER_SEC;
 }
 
+#define XB_COMM_LEN sizeof(((struct xb_why_proc *)0)->comm)
+
+static const char *name_of(const struct xb_why_row *r, char *buf)
+{
+	return xb_fmt_name(r->st.comm, XB_COMM_LEN, buf, XB_COMM_LEN + 1);
+}
+
 void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		  size_t n, int top, bool psi_ok)
 {
-	char b1[32], b2[32], b3[32], b4[32];
+	char b1[32], b2[32], b3[32], b4[32], name[XB_COMM_LEN + 1];
 	size_t i, shown;
 
 	fprintf(f, "VERDICT: %s\n", v->text);
@@ -108,7 +115,8 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		snprintf(b2, sizeof(b2), "%.2f s", secs(r->st.iowait_ns));
 		snprintf(b3, sizeof(b3), "%.2f s", secs(other_dstate(r)));
 		snprintf(b4, sizeof(b4), "%.2f s", secs(r->st.reclaim_ns));
-		fprintf(f, "%-18.15s%6u%11s%11s%11s%11s\n", r->st.comm, r->pid,
+		fprintf(f, "%-18.15s%6u%11s%11s%11s%11s\n",
+			name_of(r, name), r->pid,
 			b1, b2, b3, b4);
 		shown++;
 	}
@@ -122,7 +130,8 @@ void xb_why_print(FILE *f, const struct xb_verdict *v, struct xb_why_row *rows,
 		if (!consumes(r))
 			continue;
 		snprintf(b1, sizeof(b1), "%.2f s", secs(r->st.cpu_ns));
-		fprintf(f, "%-18.15s%6u%11s%11s%11s%12s\n", r->st.comm, r->pid,
+		fprintf(f, "%-18.15s%6u%11s%11s%11s%12s\n",
+			name_of(r, name), r->pid,
 			b1,
 			xb_fmt_bytes(r->st.read_bytes, b2, sizeof(b2)),
 			xb_fmt_bytes(r->st.write_bytes, b3, sizeof(b3)),

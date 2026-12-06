@@ -137,6 +137,14 @@ wait $xpid
 v=$(awk -v p="$wpid" 'NR > 1 && $1 > p && $10 > m { m = $10 } END { printf "%d", m / 1048576 }' "$tmp/out")
 check_range "fork/exec/posix_spawn children of a 300 MiB parent: max MiB" "$v" 0 16
 
+# a process name with an escape sequence is not sent to the terminal
+sample 3
+(printf 'x\033[2Jy' > /proc/self/comm; end=$((SECONDS + 2)); while [ $SECONDS -lt $end ]; do :; done) &
+wpid=$!
+wait $wpid
+wait $xpid
+check_eq "--raw: control characters in a name shown as '?'" "$(raw $wpid 2)" "x?[2Jy"
+
 # idle kernel threads (TASK_IDLE) must not count as waiting
 "$XBNCH" why --raw -d 2 > "$tmp/out" 2> "$tmp/err"
 v=$(awk 'NR > 1 { s += $5 } END { printf "%d", s / 1000000 }' "$tmp/out")
@@ -286,6 +294,10 @@ check_eq "-d 0 exit status" "$?" "1"
 check_eq "--top x exit status" "$?" "1"
 "$XBNCH" why extra > /dev/null 2> "$tmp/err"
 check_eq "extra argument exit status" "$?" "1"
+"$XBNCH" why -d 1 > /dev/full 2> "$tmp/err"
+check_eq "write error exit status" "$?" "2"
+check_eq "write error message" "$(tail -1 "$tmp/err")" \
+	"xbnch: cannot write the report: No space left on device"
 cp "$XBNCH" "$tmp/xbnch" && chmod 755 "$tmp" "$tmp/xbnch"
 setpriv --reuid=nobody --clear-groups "$tmp/xbnch" why -d 1 > /dev/null 2> "$tmp/err"
 check_eq "unprivileged exit status" "$?" "2"

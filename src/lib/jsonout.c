@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -241,12 +242,23 @@ static size_t select_rows(const struct xb_why_row *rows, size_t n, int top,
 	return k;
 }
 
-void xb_json_why(json_writer_t *w, const struct xb_verdict *v,
-		 const struct xb_why_row *rows, size_t n, int top,
-		 const double psi_pct[XB_RES_NR], int psi_ok, __u64 dropped)
+int xb_json_why(json_writer_t *w, const struct xb_verdict *v,
+		const struct xb_why_row *rows, size_t n, int top,
+		const double psi_pct[XB_RES_NR], int psi_ok, __u64 dropped)
 {
-	struct xb_why_row *tmp, *out;
+	struct xb_why_row *tmp = NULL, *out = NULL;
 	size_t i, k = 0;
+
+	/* before any output: no valid-looking document without its rows */
+	if (n) {
+		tmp = malloc(n * sizeof(*tmp));
+		out = malloc(n * sizeof(*out));
+		if (!tmp || !out) {
+			free(tmp);
+			free(out);
+			return -ENOMEM;
+		}
+	}
 
 	jsonw_name(w, "verdict");
 	jsonw_start_object(w);
@@ -282,9 +294,7 @@ void xb_json_why(json_writer_t *w, const struct xb_verdict *v,
 
 	jsonw_name(w, "processes");
 	jsonw_start_array(w);
-	tmp = n ? malloc(n * sizeof(*tmp)) : NULL;
-	out = n ? malloc(n * sizeof(*out)) : NULL;
-	if (tmp && out) {
+	if (n) {
 		k = select_rows(rows, n, top, v->res, tmp, out);
 		for (i = 0; i < k; i++)
 			write_row(w, &out[i]);
@@ -294,4 +304,5 @@ void xb_json_why(json_writer_t *w, const struct xb_verdict *v,
 	jsonw_end_array(w);
 
 	jsonw_uint_field(w, "dropped", dropped);
+	return 0;
 }

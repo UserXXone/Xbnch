@@ -12,4 +12,11 @@ const char *xb_fmt_bytes(__u64 v, char *buf, size_t len);
 /* Signed, with a sign: "+12.0 MiB", "-3.0 MiB", "0 B". Returns buf. */
 const char *xb_fmt_growth(__s64 v, char *buf, size_t len);
 
+/*
+ * A process name (at most @max bytes, not necessarily terminated) safe
+ * for a terminal: control characters, which anyone can put in their own
+ * comm, become '?'. Returns buf.
+ */
+const char *xb_fmt_name(const char *name, size_t max, char *buf, size_t len);
+
 #endif /* XBNCH_LIB_FMT_H */

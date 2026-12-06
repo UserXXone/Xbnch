@@ -15,11 +15,27 @@ static void fmt_unsigned(__u64 v, char *buf, size_t len)
 		return;
 	}
 	d = v;
-	while (d >= 1024 && i < 5) {
+	/* 1023.95 and up would print as "1024.0" */
+	while (d >= 1023.95 && i < 5) {
 		d /= 1024;
 		i++;
 	}
 	snprintf(buf, len, "%.1f %s", d, units[i]);
+}
+
+const char *xb_fmt_name(const char *name, size_t max, char *buf, size_t len)
+{
+	size_t i;
+
+	if (!len)
+		return buf;
+	for (i = 0; i < max && i + 1 < len && name[i]; i++) {
+		unsigned char c = name[i];
+
+		buf[i] = c < 0x20 || c == 0x7f ? '?' : c;
+	}
+	buf[i] = '\0';
+	return buf;
 }
 
 const char *xb_fmt_bytes(__u64 v, char *buf, size_t len)

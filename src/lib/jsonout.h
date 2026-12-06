@@ -35,9 +35,9 @@ void xb_json_syscalls(json_writer_t *w, const struct xb_sc_row *rows, size_t n,
  * be the array the verdict was computed from (v->culprit indexes it); it is
  * not modified. "processes" holds the top @top rows of the WAITING table and
  * of the CONSUMING table (0 = all), in WAITING order. @psi_pct may be NULL
- * when !@psi_ok.
+ * when !@psi_ok. Returns 0, or -ENOMEM before writing anything.
  */
-void xb_json_why(json_writer_t *w, const struct xb_verdict *v,
+int xb_json_why(json_writer_t *w, const struct xb_verdict *v,
 		 const struct xb_why_row *rows, size_t n, int top,
 		 const double psi_pct[XB_RES_NR], int psi_ok, __u64 dropped);
 

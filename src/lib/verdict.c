@@ -113,10 +113,15 @@ static long top(const struct xb_why_input *in, score_fn score)
 /* 'make' (pid 4211, parent 'bash' pid 900) */
 static void put_proc(struct sbuf *b, const struct xb_why_row *r)
 {
-	put(b, "'%.*s' (pid %u", (int)sizeof(r->st.comm), r->st.comm, r->pid);
+	char name[sizeof(r->st.comm) + 1];
+
+	put(b, "'%s' (pid %u",
+	    xb_fmt_name(r->st.comm, sizeof(r->st.comm), name, sizeof(name)),
+	    r->pid);
 	if (r->st.ppid && r->pcomm[0])
-		put(b, ", parent '%.*s' pid %u", (int)sizeof(r->pcomm),
-		    r->pcomm, r->st.ppid);
+		put(b, ", parent '%s' pid %u",
+		    xb_fmt_name(r->pcomm, sizeof(r->pcomm), name, sizeof(name)),
+		    r->st.ppid);
 	put(b, ")");
 }
 

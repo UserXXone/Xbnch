@@ -14,6 +14,24 @@ TEST(bytes)
 	ASSERT_EQ_STR(xb_fmt_bytes(1536, buf, sizeof(buf)), "1.5 KiB");
 	ASSERT_EQ_STR(xb_fmt_bytes(5ULL << 30, buf, sizeof(buf)), "5.0 GiB");
 	ASSERT_EQ_STR(xb_fmt_bytes(~0ULL, buf, sizeof(buf)), "16.0 EiB");
+	/* just below a unit: rounds to the next unit, never "1024.0" */
+	ASSERT_EQ_STR(xb_fmt_bytes(1048575, buf, sizeof(buf)), "1.0 MiB");
+	ASSERT_EQ_STR(xb_fmt_bytes(1048525, buf, sizeof(buf)), "1.0 MiB");
+	ASSERT_EQ_STR(xb_fmt_bytes(1048473, buf, sizeof(buf)), "1023.9 KiB");
+}
+
+TEST(name)
+{
+	/* 16 bytes, not terminated */
+	const char full[16] = "abcdefghijklmnop";
+
+	ASSERT_EQ_STR(xb_fmt_name("make", 16, buf, sizeof(buf)), "make");
+	ASSERT_EQ_STR(xb_fmt_name(full, 16, buf, sizeof(buf)), "abcdefghijklmnop");
+	ASSERT_EQ_STR(xb_fmt_name("a\033[2Jb\n", 16, buf, sizeof(buf)), "a?[2Jb?");
+	ASSERT_EQ_STR(xb_fmt_name("x\177y", 16, buf, sizeof(buf)), "x?y");
+	/* UTF-8 is kept */
+	ASSERT_EQ_STR(xb_fmt_name("\xc3\xa7" "ay", 16, buf, sizeof(buf)), "\xc3\xa7" "ay");
+	ASSERT_EQ_STR(xb_fmt_name("abcdef", 16, buf, 4), "abc");
 }
 
 TEST(growth)

@@ -16,6 +16,7 @@
 
 #include "common.h"
 #include "bpf/why.h"
+#include "lib/fmt.h"
 #include "lib/jsonout.h"
 #include "lib/proc.h"
 #include "lib/psi.h"
@@ -200,8 +201,10 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 {
 	int fd = bpf_map__fd(skel->maps.procs);
 	struct xb_why_proc p;
+	char name[sizeof(p.comm) + 1];
 	__u32 key, next;
 	void *prev = NULL;
+	size_t i;
 
 	fprintf(f, "PID COMM CPU_NS RUNQ_NS DSTATE_NS RECLAIM_NS READ_BYTES WRITE_BYTES IOWAIT_NS EXIT_RSS_GROWTH\n");
 	while (!bpf_map_get_next_key(fd, prev, &next)) {
@@ -209,8 +212,13 @@ static int print_raw(struct why_bpf *skel, FILE *f)
 		prev = &key;
 		if (bpf_map_lookup_elem(fd, &key, &p))
 			continue;
-		fprintf(f, "%u %.*s %llu %llu %llu %llu %llu %llu %llu %llu\n", key,
-			(int)sizeof(p.comm), p.comm,
+		/* one word, for awk */
+		xb_fmt_name(p.comm, sizeof(p.comm), name, sizeof(name));
+		for (i = 0; name[i]; i++)
+			if (name[i] == ' ')
+				name[i] = '?';
+		fprintf(f, "%u %s %llu %llu %llu %llu %llu %llu %llu %llu\n", key,
+			name,
 			(unsigned long long)p.cpu_ns,
 			(unsigned long long)p.runq_ns,
 			(unsigned long long)p.dstate_ns,
@@ -416,14 +424,15 @@ static int report(struct why_bpf *skel, const struct opts *o, double elapsed,
 			return -ENOMEM;
 		}
 		xb_json_begin(w, "why", XBNCH_VERSION, (__u64)(elapsed * 1e9));
-		xb_json_why(w, &v, rows, n, o->top, in.psi_some_pct, psi_ok, lost);
+		err = xb_json_why(w, &v, rows, n, o->top, in.psi_some_pct,
+				  psi_ok, lost);
 		jsonw_end_object(w);
 		jsonw_destroy(&w);
 	} else {
 		xb_why_print(o->out, &v, rows, n, o->top, psi_ok);
 	}
 	free(rows);
-	return 0;
+	return err;
 }
 
 int cmd_why(int argc, char **argv)
@@ -479,15 +488,18 @@ int cmd_why(int argc, char **argv)
 
 	fprintf(stderr, "Sampling the system for %.1f s ...\n", o.duration);
 
-	psi_ok = !o.no_psi && !xb_psi_read(psi0);
 	err = rss_scan(&rss0);
 	if (err)
 		goto proc_err;
 
-	/* open the window first: threads exiting during the snapshot count */
+	/*
+	 * Open the window first: threads exiting during the snapshot count.
+	 * PSI is read right at both ends, so its delta covers "elapsed".
+	 */
 	skel->bss->window_start_ns = mono_ns();
 	skel->bss->window_open = true;
 	skel->bss->phase = PHASE_START;
+	psi_ok = !o.no_psi && !xb_psi_read(psi0);
 	t0 = xb_now_sec();
 	err = run_iter(skel);
 	if (err)
@@ -498,11 +510,11 @@ int cmd_why(int argc, char **argv)
 
 	skel->bss->phase = PHASE_END;
 	err = run_iter(skel);
+	psi_ok = psi_ok && !xb_psi_read(psi1);
 	elapsed = xb_now_sec() - t0;
 	skel->bss->window_open = false;
 	if (err)
 		goto iter_err;
-	psi_ok = psi_ok && !xb_psi_read(psi1);
 	err = rss_scan(&rss1);
 	if (err)
 		goto proc_err;
@@ -518,8 +530,11 @@ int cmd_why(int argc, char **argv)
 		print_raw(skel, o.out);
 	} else {
 		err = report(skel, &o, elapsed, psi_ok, psi0, psi1, &rss0, &rss1);
-		if (err)
-			goto proc_err;
+		if (err) {
+			xb_err("cannot build the report: %s", strerror(-err));
+			rc = XB_EXIT_ENV;
+			goto out;
+		}
 	}
 	if (o.debug_maps) {
 		fprintf(stderr, "blocked entries: %d\n",
@@ -527,7 +542,12 @@ int cmd_why(int argc, char **argv)
 		fprintf(stderr, "reclaim entries: %d\n",
 			count_keys(bpf_map__fd(skel->maps.reclaim)));
 	}
-	fflush(o.out);
+	/* a full disk or a closed pipe must not look like success */
+	if (fflush(o.out) || ferror(o.out)) {
+		xb_err("cannot write the report: %s", strerror(errno ? errno : EIO));
+		rc = XB_EXIT_ENV;
+		goto out;
+	}
 	rc = xb_stop_sig ? 128 + xb_stop_sig : XB_EXIT_OK;
 	goto out;
 
