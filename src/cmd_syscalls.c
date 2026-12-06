@@ -357,6 +357,7 @@ static pid_t spawn(const char *path, char **cmd, const struct run_as *as,
 		   int *go_fd, int *err_fd)
 {
 	int go[2], err[2], ready[2];
+	ssize_t n;
 	pid_t pid;
 	char c;
 	int e;
@@ -396,16 +397,23 @@ static pid_t spawn(const char *path, char **cmd, const struct run_as *as,
 	close(err[1]);
 	close(ready[1]);
 
-	if (read(ready[0], &c, 1) != 1) {
+	/* the stop handlers have no SA_RESTART: Ctrl+C here is not a death */
+	do
+		n = read(ready[0], &c, 1);
+	while (n < 0 && errno == EINTR);
+	close(ready[0]);
+	if (n != 1) {
 		/* The child died before it was ready. */
 		e = EPERM;
 		if (read(err[0], &e, sizeof(e)) != (ssize_t)sizeof(e))
 			e = EPERM;
-		waitpid(pid, NULL, 0);
+		close(go[1]);	/* lets a child still waiting for "go" exit */
+		close(err[0]);
+		while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+			;
 		xb_err("cannot switch to user %s: %s", as->name, strerror(e));
 		return -1;
 	}
-	close(ready[0]);
 
 	*go_fd = go[1];
 	*err_fd = err[0];
@@ -743,6 +751,7 @@ int cmd_syscalls(int argc, char **argv)
 		if (pid) {
 			kill(pid, SIGKILL);
 			waitpid(pid, NULL, 0);
+			child_done = true;
 		}
 		rc = XB_EXIT_ENV;
 		goto out;
@@ -761,6 +770,7 @@ int cmd_syscalls(int argc, char **argv)
 		close(err_fd);
 		if (n == (ssize_t)sizeof(e)) {
 			waitpid(pid, NULL, 0);
+			child_done = true;
 			xb_err("cannot run '%s': %s", o.cmd[0], strerror(e));
 			rc = 127;
 			goto out;
@@ -774,7 +784,6 @@ int cmd_syscalls(int argc, char **argv)
 	while (!xb_stop_sig) {
 		double now;
 
-		just_reported = false;
 		if (o.mode == MODE_CMD) {
 			pid_t r = waitpid(pid, &status, WNOHANG);
 
@@ -799,6 +808,8 @@ int cmd_syscalls(int argc, char **argv)
 		if (o.duration && now - t0 >= o.duration)
 			break;
 		xb_sleep_ms(POLL_MS);
+		/* calls made during the sleep belong to the final report */
+		just_reported = false;
 	}
 	t1 = xb_now_sec();
 
@@ -823,17 +834,24 @@ int cmd_syscalls(int argc, char **argv)
 			count_keys(bpf_map__fd(skel->maps.tracked)));
 	}
 
-	if (o.mode == MODE_CMD && !child_done)
-		stop_child(pid);
 	rc = xb_stop_sig ? 128 + xb_stop_sig : XB_EXIT_OK;
 out:
+	/* every path after spawn(), a failed report included */
+	if (o.mode == MODE_CMD && pid > 0 && !child_done)
+		stop_child(pid);
 	syscalls_bpf__destroy(skel);
 	if (jbuf) {
 		fclose(o.out);
 		fwrite(jbuf, 1, jlen, stdout);
-		fflush(stdout);
 		free(jbuf);
-	} else if (o.out_path && fclose(o.out) && !rc) {
+		o.out = stdout;
+	}
+	/* a full disk or a closed pipe must not look like success */
+	if ((fflush(o.out) || ferror(o.out)) && !rc) {
+		xb_err("cannot write the results: %s", strerror(errno ? errno : EIO));
+		rc = XB_EXIT_ENV;
+	}
+	if (o.out_path && fclose(o.out) && !rc) {
 		xb_err("cannot write '%s': %s", o.out_path, strerror(errno));
 		rc = XB_EXIT_ENV;
 	}

@@ -116,6 +116,8 @@ check_eq "no target exit status" "$?" "1"
 check_eq "-d nan exit status" "$?" "1"
 "$XBNCH" syscalls -i inf -a > /dev/null 2> "$tmp/err"
 check_eq "-i inf exit status" "$?" "1"
+"$XBNCH" syscalls -a -d 1 > /dev/full 2> "$tmp/err"
+check_eq "write error exit status" "$?" "2"
 
 # --- -a and -i/-d -----------------------------------------------------------
 "$XBNCH" syscalls -a -d 1 > "$tmp/out" 2> "$tmp/err"
