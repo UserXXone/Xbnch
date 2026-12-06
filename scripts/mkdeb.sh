@@ -93,9 +93,11 @@ chmod 0644 "$doc/copyright"
 # Runtime dependencies from the libraries the binary really uses.
 mkdir -p "$stage/shl/debian"
 printf 'Source: xbnch\n\nPackage: xbnch\nArchitecture: any\n' > "$stage/shl/debian/control"
-deps=$(cd "$stage/shl" && dpkg-shlibdeps -O -e "$pkg/usr/sbin/xbnch" 2> /dev/null |
-	sed -n 's/^shlibs:Depends=//p')
-[ -n "$deps" ] || deps="libc6, libelf1, zlib1g"
+# (set -e does not stop at a failure inside $(...) | sed, so check it here)
+shlibs=$(cd "$stage/shl" && dpkg-shlibdeps -O -e "$pkg/usr/sbin/xbnch") ||
+	{ echo "mkdeb: dpkg-shlibdeps failed (is dpkg-dev installed?)" >&2; exit 1; }
+deps=$(printf '%s\n' "$shlibs" | sed -n 's/^shlibs:Depends=//p')
+[ -n "$deps" ] || { echo "mkdeb: no dependencies found for xbnch" >&2; exit 1; }
 
 size=$(du -sk "$pkg" | cut -f1)
 install -d "$pkg/DEBIAN"
