@@ -41,6 +41,10 @@ reports, per system call, the number of calls, the number of errors and the
 latency, like
 .BR "strace \-c" (1)
 but without stopping the target at every call.
+Calls of 32-bit processes are shown as
+.BI compat: N\fR,
+with their i386 number
+.IR N .
 .PP
 .B xbnch why
 samples the whole system for a window and says why it is slow: which
@@ -146,16 +150,22 @@ Wrong usage: bad option or argument, no such process, unwritable output file.
 .TP
 .B 2
 The environment does not allow it: not root, no BTF, or the BPF programs
-cannot be loaded.
+cannot be loaded; or the results could not be written.
 .TP
 .B 127
 The command could not be run.
 .TP
 .BR 128 + n
-Ended by signal
+.B xbnch
+itself received signal
 .IR n ,
 for example 130 for
 .BR Ctrl+C .
+.PP
+The exit status of a traced
+.I COMMAND
+is not passed on: it is printed on standard error
+.RI ( "Command exited with status N" ).
 .SH FILES
 .TP
 .I /sys/kernel/btf/vmlinux

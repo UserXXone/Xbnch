@@ -33,6 +33,8 @@ bytes that are not valid UTF-8 are replaced by `?`.
 - `syscalls` is sorted like the text table (total time, descending) and
   limited by `--top`. Syscalls without calls are left out.
 - `tid` is added to every entry with `-t`.
+- Calls of 32-bit processes are separate entries named `compat:N`, with
+  `"compat": true` and `nr` their i386 number N.
 - `hist_ns` is added to the syscall named by `--hist`: a list of
   `[low, high, count]` for the non-empty slots, `low` and `high` in ns
   (both inclusive; slot 0 is `[0, 0]`). The last slot holds every call

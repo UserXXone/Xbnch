@@ -9,6 +9,11 @@
 
 #define XB_HIST_SLOTS	32
 #define XB_MAX_SYSCALLS	512
+/*
+ * Calls of 32-bit (ia32) tasks use other numbers: they are kept as
+ * XB_MAX_SYSCALLS + their number, in their own table.
+ */
+#define XB_COMPAT_BASE	XB_MAX_SYSCALLS
 #define XB_MAX_THREAD_ENTRIES	16384	/* per-thread table size */
 
 /* Per-syscall statistics, one instance per syscall number (and per CPU). */

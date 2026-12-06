@@ -487,6 +487,15 @@ static int collect_stats(struct syscalls_bpf *skel, struct xb_sc_row *rows,
 			rows[(*nrows)++] = row;
 	}
 	free(vals);
+
+	/* 32-bit calls: one shared value each */
+	fd = bpf_map__fd(skel->maps.cstats);
+	for (nr = 0; nr < XB_MAX_SYSCALLS; nr++) {
+		struct xb_sc_row row = { .nr = XB_COMPAT_BASE + nr };
+
+		if (!bpf_map_lookup_elem(fd, &nr, &row.st) && row.st.count)
+			rows[(*nrows)++] = row;
+	}
 	return 0;
 }
 
@@ -539,6 +548,9 @@ static void reset_stats(struct syscalls_bpf *skel)
 		return;
 	for (nr = 0; nr < XB_MAX_SYSCALLS; nr++)
 		bpf_map_update_elem(fd, &nr, zero, BPF_ANY);
+	fd = bpf_map__fd(skel->maps.cstats);
+	for (nr = 0; nr < XB_MAX_SYSCALLS; nr++)
+		bpf_map_update_elem(fd, &nr, zero, BPF_ANY);
 	free(zero);
 }
 
@@ -586,7 +598,8 @@ static void report_json(const struct opts *o, const struct xb_sc_row *rows,
 static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
 		  int *nreports, double secs)
 {
-	size_t cap = o->per_thread ? XB_MAX_THREAD_ENTRIES : XB_MAX_SYSCALLS;
+	/* native and 32-bit numbers */
+	size_t cap = o->per_thread ? XB_MAX_THREAD_ENTRIES : 2 * XB_MAX_SYSCALLS;
 	struct xb_sc_stat hist = { 0 };
 	struct xb_sc_row *rows;
 	size_t nrows, i;
@@ -623,6 +636,11 @@ static int report(struct syscalls_bpf *skel, const struct opts *o, bool reset,
 	if ((*nreports)++)
 		fputc('\n', o->out);
 	xb_sc_print(o->out, rows, nrows, o->top, o->per_thread);
+	for (i = 0; i < nrows; i++)
+		if (rows[i].nr >= XB_COMPAT_BASE) {
+			fprintf(o->out, "compat:N rows are calls of 32-bit processes, by their i386 number\n");
+			break;
+		}
 
 	if (o->hist_nr >= 0) {
 		for (i = 0; i < nrows; i++)

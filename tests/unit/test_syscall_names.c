@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "test.h"
+#include "bpf/syscalls.h"
 #include "lib/syscall_names.h"
 
 TEST(known_names)
@@ -19,6 +20,8 @@ TEST(unknown_number_falls_back)
 	char buf[32];
 
 	ASSERT_EQ_STR(xb_syscall_name(9999, buf, sizeof(buf)), "syscall_9999");
+	/* 32-bit calls keep their i386 number */
+	ASSERT_EQ_STR(xb_syscall_name(XB_COMPAT_BASE + 64, buf, sizeof(buf)), "compat:64");
 }
 
 TEST(name_to_number)

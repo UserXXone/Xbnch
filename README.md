@@ -140,6 +140,10 @@ Other options: `-a` traces the whole system, `-f` follows the children of
 `-p PID`, `-i SECONDS` prints a table every interval, `-t` breaks the results
 down per thread. See `xbnch syscalls --help`.
 
+Calls made by 32-bit processes have other numbers; they are shown as
+`compat:N` with their i386 number. The exit status of a traced command is
+not passed on; xbnch prints it on stderr.
+
 ### JSON
 
 `--json` writes the same results as a JSON document (nanoseconds and bytes

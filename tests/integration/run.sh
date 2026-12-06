@@ -105,6 +105,19 @@ check_eq "-p TID message" "$(head -1 "$tmp/err")" \
 	"xbnch: $tid is a thread of process $wpid; use -p $wpid"
 wait $wpid
 
+# --- 32-bit calls are not named after the 64-bit table ----------------------
+"$WORKLOAD" --int80 > /dev/null 2>&1
+if [ $? -eq 3 ]; then
+	echo "SKIP  32-bit syscalls: kernel without IA32 emulation"
+else
+	"$XBNCH" syscalls --json -- "$WORKLOAD" --int80 > "$tmp/out" 2> "$tmp/err"
+	check_eq "32-bit getppid: compat:64, nr 64, 1000 calls" \
+		"$(jq -c '[.syscalls[] | select(.compat) | [.name, .nr, .count]]' "$tmp/out")" \
+		'[["compat:64",64,1000]]'
+	check_eq "32-bit getppid: not counted as semget" \
+		"$(jq '[.syscalls[] | select(.name == "semget")] | length' "$tmp/out")" "0"
+fi
+
 # --- usage errors ----------------------------------------------------------
 "$XBNCH" syscalls -p 1 -a > /dev/null 2> "$tmp/err"
 check_eq "-p with -a exit status" "$?" "1"

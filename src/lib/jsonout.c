@@ -160,7 +160,12 @@ void xb_json_syscalls(json_writer_t *w, const struct xb_sc_row *rows, size_t n,
 		if (per_thread)
 			jsonw_uint_field(w, "tid", rows[i].tid);
 		field_str(w, "name", xb_syscall_name(rows[i].nr, buf, sizeof(buf)));
-		jsonw_uint_field(w, "nr", rows[i].nr);
+		if (rows[i].nr >= XB_COMPAT_BASE) {
+			jsonw_uint_field(w, "nr", rows[i].nr - XB_COMPAT_BASE);
+			jsonw_bool_field(w, "compat", 1);
+		} else {
+			jsonw_uint_field(w, "nr", rows[i].nr);
+		}
 		jsonw_uint_field(w, "count", st->count);
 		jsonw_uint_field(w, "errors", st->errors);
 		jsonw_uint_field(w, "total_ns", st->total_ns);

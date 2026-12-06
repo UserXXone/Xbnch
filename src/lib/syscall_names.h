@@ -9,8 +9,9 @@ extern const char *const xb_syscall_table[];
 extern const unsigned int xb_syscall_table_len;
 
 /*
- * Name of syscall @nr. Unknown numbers are formatted as "syscall_<nr>" into
- * @buf (at least 24 bytes recommended) and @buf is returned.
+ * Name of syscall @nr. Unknown numbers are formatted as "syscall_<nr>",
+ * 32-bit calls (XB_COMPAT_BASE + n) as "compat:<n>", into @buf (at least
+ * 24 bytes recommended) and @buf is returned.
  */
 const char *xb_syscall_name(unsigned int nr, char *buf, size_t len);
 
