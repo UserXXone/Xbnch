@@ -57,13 +57,16 @@ sample() {
 }
 
 # --- CPU time of a busy process --------------------------------------------
+# 2 threads get 2 CPUs only if there are 2
+busy=$(($(nproc) < 2 ? 1 : 2))
 "$W" --cpu 2 --time 4 & wpid=$!
 sleep 0.5
 "$XBNCH" why --raw -d 3 > "$tmp/out" 2> "$tmp/err"
 check_eq "exit status" "$?" "0"
 wait $wpid
 v=$(raw $wpid $CPU)
-check_range "2 busy threads for 3 s: CPU ms" "$((${v:-0} / MS))" 4800 6300
+check_range "2 busy threads for 3 s on $busy CPU(s): CPU ms" "$((${v:-0} / MS))" \
+	$((busy * 2400)) $((busy * 3150))
 
 # --- a process older than the window is not charged its lifetime -----------
 "$W" --cpu 1 --time 6 & wpid=$!
@@ -82,26 +85,37 @@ v=$(raw $wpid $CPU)
 check_range "2000 x 1 ms threads: CPU ms" "$((${v:-0} / MS))" 1500 4000
 
 # --- disk bytes ----------------------------------------------------------------
-sample 4
-"$W" --io /var/tmp/xb-io.$$ --time 3 & wpid=$!
-wait $wpid
-wait $xpid
-v=$(raw $wpid $WR)
-check_range "O_DIRECT writer: MiB written" "$((${v:-0} >> 20))" 1 1000000
-v=$(raw $wpid $RD)
-check_range "O_DIRECT writer: MiB read" "$((${v:-0} >> 20))" 1 1000000
-check_eq "xbnch itself is not reported" "$(raw $xpid 1)" ""
+# The I/O load needs O_DIRECT in /var/tmp (not on tmpfs before 6.6, nor on
+# some overlay roots).
+if dd if=/dev/zero of=/var/tmp/xb-io.$$ bs=4k count=1 oflag=direct status=none 2> /dev/null; then
+	odirect=1
+else
+	odirect=0
+	echo "SKIP  I/O tests: /var/tmp has no O_DIRECT"
+fi
 
-# --- uninterruptible sleep -----------------------------------------------------
-sample 4
-"$W" --io /var/tmp/xb-io.$$ --time 3 & wpid=$!
-wait $wpid
-wait $xpid
-v=$(raw $wpid $DSTATE)
-check_range "O_DIRECT writer: uninterruptible ms" "$((${v:-0} / MS))" 1000 4000
-io=$(raw $wpid $IOWAIT)
-check_range "O_DIRECT writer: I/O wait is most of it, in %" \
-	"$((${io:-0} * 100 / (${v:-0} + 1)))" 50 100
+if [ $odirect = 1 ]; then
+	sample 4
+	"$W" --io /var/tmp/xb-io.$$ --time 3 & wpid=$!
+	wait $wpid
+	wait $xpid
+	v=$(raw $wpid $WR)
+	check_range "O_DIRECT writer: MiB written" "$((${v:-0} >> 20))" 1 1000000
+	v=$(raw $wpid $RD)
+	check_range "O_DIRECT writer: MiB read" "$((${v:-0} >> 20))" 1 1000000
+	check_eq "xbnch itself is not reported" "$(raw $xpid 1)" ""
+
+	# --- uninterruptible sleep -----------------------------------------
+	sample 4
+	"$W" --io /var/tmp/xb-io.$$ --time 3 & wpid=$!
+	wait $wpid
+	wait $xpid
+	v=$(raw $wpid $DSTATE)
+	check_range "O_DIRECT writer: uninterruptible ms" "$((${v:-0} / MS))" 1000 4000
+	io=$(raw $wpid $IOWAIT)
+	check_range "O_DIRECT writer: I/O wait is most of it, in %" \
+		"$((${io:-0} * 100 / (${v:-0} + 1)))" 50 100
+fi
 
 # a parent waiting for its vfork child: uninterruptible, but not I/O
 sample 4
@@ -134,7 +148,9 @@ sample 3
 "$W" --spawn 300 & wpid=$!
 wait $wpid
 wait $xpid
-v=$(awk -v p="$wpid" 'NR > 1 && $1 > p && $10 > m { m = $10 } END { printf "%d", m / 1048576 }' "$tmp/out")
+# only the workload's children: newer PIDs of other programs do not count
+v=$(awk -v p="$wpid" 'NR > 1 && $1 > p && ($2 == "why_workload" || $2 == "true") &&
+	$10 > m { m = $10 } END { printf "%d", m / 1048576 }' "$tmp/out")
 check_range "fork/exec/posix_spawn children of a 300 MiB parent: max MiB" "$v" 0 16
 
 # a process name with an escape sequence is not sent to the terminal
@@ -201,14 +217,16 @@ case "$(head -1 "$tmp/out")" in
 *) fail "--no-psi: CPU verdict" "$(head -1 "$tmp/out")" ;;
 esac
 
-"$W" --io /var/tmp/xb-io.$$ --time 6 & wpid=$!
-sleep 1
-"$XBNCH" why -d 3 > "$tmp/out" 2> "$tmp/err"
-wait $wpid
-case "$(head -1 "$tmp/out")" in
-"VERDICT: I/O wait:"*"top disk user 'why_workload' (pid $wpid"*) pass "I/O verdict names the writer" ;;
-*) fail "I/O verdict" "$(head -1 "$tmp/out")" ;;
-esac
+if [ $odirect = 1 ]; then
+	"$W" --io /var/tmp/xb-io.$$ --time 6 & wpid=$!
+	sleep 1
+	"$XBNCH" why -d 3 > "$tmp/out" 2> "$tmp/err"
+	wait $wpid
+	case "$(head -1 "$tmp/out")" in
+	"VERDICT: I/O wait:"*"top disk user 'why_workload' (pid $wpid"*) pass "I/O verdict names the writer" ;;
+	*) fail "I/O verdict" "$(head -1 "$tmp/out")" ;;
+	esac
+fi
 
 if command -v systemd-run > /dev/null && [ -n "$(swapon --noheadings 2>/dev/null)" ]; then
 	# Swap-in also causes disk reads and uninterruptible sleep: must
