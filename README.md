@@ -332,6 +332,15 @@ switch          5.007      5.283       5.5%      0.00%      2.46%
 CPU time, CPU wait and disk bytes cost nothing while sampling: they are
 read from kernel counters at the start and the end of the window.
 
+## Upstream
+
+Building xbnch turned up a libbpf bug: `bpf_program__attach_uprobe_multi()`
+with a symbol list failed with `-ENOENT` on binaries without `.symtab`
+(most distribution shared libraries). The fix was accepted into bpf-next on
+2026-12-09 as commit `fd019e31d`:
+[libbpf: Fix elf_resolve_syms_offsets() for binaries without .symtab](https://patchwork.kernel.org/project/netdevbpf/patch/15058002/)
+([libbpf#953](https://github.com/libbpf/libbpf/issues/953)).
+
 ## Design
 
 See [docs/superpowers/specs/2026-11-21-xbnch-design.md](docs/superpowers/specs/2026-11-21-xbnch-design.md)
